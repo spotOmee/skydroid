@@ -144,10 +144,13 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           TAG="v0.1.0-build-${{ github.run_number }}"
-          gh release create "$TAG" final-apk/* \
-            --title "Skydroid APK Build #${{ github.run_number }}" \
-            --notes "Automated Skydroid Android build #${{ github.run_number }} (arm64-v8a, bundled Needle 3 offline model). Unit tests passed and SHA-256 verified." \
-            --clobber || true
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" final-apk/* --clobber
+          else
+            gh release create "$TAG" final-apk/* \
+              --title "Skydroid APK Build #${{ github.run_number }}" \
+              --notes "Automated Skydroid Android build #${{ github.run_number }} (arm64-v8a, bundled Needle 3 offline model). Unit tests passed and SHA-256 verified."
+          fi
           echo "release_url=https://github.com/${{ github.repository }}/releases/tag/${TAG}" >> $GITHUB_OUTPUT
 
       - name: Deliver APK to Telegram (Auto-Bypass 50 MB Limit)
