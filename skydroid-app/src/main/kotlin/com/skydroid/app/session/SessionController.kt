@@ -20,7 +20,6 @@ import com.skydroid.offline.OfflineModelManager
 import com.skydroid.offline.OfflinePack
 import com.skydroid.offline.WhistleSpeechRecognizer
 import com.skydroid.protocol.AgentPhase
-import com.skydroid.protocol.AgentStatus
 import com.skydroid.protocol.SpeechEvent
 import com.skydroid.protocol.SpeechRecognizing
 import com.skydroid.speech.OpenRouterSpeechRecognizer
@@ -36,6 +35,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 
 data class SessionUiState(
+    val onboardingCompleted: Boolean = false,
     val isRunning: Boolean = false,
     val isStarting: Boolean = false,
     val phase: AgentPhase = AgentPhase.LISTENING,
@@ -53,17 +53,29 @@ data class SessionUiState(
     val activeSpeechName: String = "on-device",
     val skipCountdowns: Boolean = false,
     val overlayEnabled: Boolean = true,
+    val bubbleScale: Float = 1.0f,
     val hybridThreshold: Float = 0.55f,
     val customEndpoint: CustomEndpointConfig = CustomEndpointConfig(),
+    val needleInstalled: Boolean = true,
     val needleReady: Boolean = false,
     val whistleInstalled: Boolean = false,
     val mirageInstalled: Boolean = false,
+    val mirageActive: Boolean = false,
     val hasApiConfigured: Boolean = false,
     val accessibilityEnabled: Boolean = false,
     val micGranted: Boolean = false,
     val overlayGranted: Boolean = false,
     val notificationsGranted: Boolean = true,
-)
+) {
+    val allPermissionsGranted: Boolean
+        get() = accessibilityEnabled && micGranted && notificationsGranted && overlayGranted
+
+    val whistleActive: Boolean
+        get() = whistleInstalled && voiceChoice == VoiceChoice.WHISTLE
+
+    val needleActive: Boolean
+        get() = needleInstalled && engineMode == EngineMode.NEEDLE3_OFFLINE
+}
 
 class SessionController(private val appContext: Context) {
     val secretStore = KeystoreSecretStore(appContext)
@@ -92,15 +104,16 @@ class SessionController(private val appContext: Context) {
 
     init {
         refreshPermissionsAndModels()
-        // Pre-warm Needle 3 in background so first offline command is instantaneous.
-        scope.launch {
-            val res = needleEngine.ensureLoaded()
-            if (res.isSuccess) {
-                log.add("Needle 3 preloaded offline")
-            } else {
-                log.add("Needle 3 preload notice: ${res.exceptionOrNull()?.message}")
+        if (!OfflineModelManager.isNeedleRemoved(appContext)) {
+            scope.launch {
+                val res = needleEngine.ensureLoaded()
+                if (res.isSuccess) {
+                    log.add("Needle 3 preloaded offline")
+                } else {
+                    log.add("Needle 3 preload notice: ${res.exceptionOrNull()?.message}")
+                }
+                updateState { it.copy(needleReady = needleEngine.isLoaded) }
             }
-            updateState { it.copy(needleReady = needleEngine.isLoaded) }
         }
     }
 
@@ -115,8 +128,14 @@ class SessionController(private val appContext: Context) {
         }
         val a11yOk = SkydroidAccessibilityService.instance.value != null
         val overlayOk = Settings.canDrawOverlays(appContext)
+        val needleInstalled = OfflineModelManager.isInstalled(appContext, OfflinePack.NEEDLE3)
+        val whistleInstalled = OfflineModelManager.isInstalled(appContext, OfflinePack.WHISTLE)
+        val mirageInstalled = OfflineModelManager.isInstalled(appContext, OfflinePack.MIRAGE)
+        if (!mirageInstalled && prefs.mirageEnabled) prefs.mirageEnabled = false
+        if (!whistleInstalled && prefs.voiceChoice == VoiceChoice.WHISTLE) prefs.voiceChoice = VoiceChoice.ANDROID_ON_DEVICE
         updateState {
             it.copy(
+                onboardingCompleted = prefs.onboardingCompleted,
                 engineMode = prefs.engineMode,
                 apiBackend = prefs.apiBackend,
                 openRouterModelId = prefs.openRouterModelId,
@@ -124,11 +143,14 @@ class SessionController(private val appContext: Context) {
                 activeModelName = modelRouter.name,
                 skipCountdowns = prefs.skipActionCountdowns,
                 overlayEnabled = prefs.overlayEnabled,
+                bubbleScale = prefs.bubbleScale,
                 hybridThreshold = prefs.hybridConfidenceThreshold,
                 customEndpoint = prefs.customEndpoint,
+                needleInstalled = needleInstalled,
                 needleReady = needleEngine.isLoaded,
-                whistleInstalled = OfflineModelManager.isInstalled(appContext, OfflinePack.WHISTLE),
-                mirageInstalled = OfflineModelManager.isInstalled(appContext, OfflinePack.MIRAGE),
+                whistleInstalled = whistleInstalled,
+                mirageInstalled = mirageInstalled,
+                mirageActive = mirageInstalled && prefs.mirageEnabled,
                 hasApiConfigured = modelRouter.hasConfiguredApi(),
                 accessibilityEnabled = a11yOk,
                 micGranted = micOk,
@@ -138,13 +160,19 @@ class SessionController(private val appContext: Context) {
         }
     }
 
-    // MARK: - Live hot-switching (works anytime — even while running!)
+    // MARK: - First-Launch Onboarding
 
-    fun switchEngineMode(mode: EngineMode): Boolean {
-        if (mode == EngineMode.BYO_API && !modelRouter.hasConfiguredApi()) {
-            updateState { it.copy(problem = "Add an API key (or custom endpoint) in Settings first.") }
-            return false
-        }
+    fun completeOnboarding(selectedMode: EngineMode) {
+        prefs.engineMode = selectedMode
+        prefs.onboardingCompleted = true
+        modelRouter.rebuild()
+        refreshPermissionsAndModels()
+    }
+
+    // MARK: - Live hot-switching (works anytime — stays inside selected tab!)
+
+    fun switchEngineMode(mode: EngineMode) {
+        if (prefs.engineMode == mode) return
         prefs.engineMode = mode
         modelRouter.rebuild()
         loop?.notifyModelSwapped()
@@ -159,7 +187,6 @@ class SessionController(private val appContext: Context) {
         if (_state.value.isRunning) {
             overlay.update(_state.value)
         }
-        return true
     }
 
     fun cycleQuickMode() {
@@ -168,8 +195,8 @@ class SessionController(private val appContext: Context) {
             EngineMode.HYBRID -> EngineMode.NEEDLE3_OFFLINE
             EngineMode.BYO_API -> EngineMode.NEEDLE3_OFFLINE
         }
-        if (next == prefs.engineMode && next == EngineMode.NEEDLE3_OFFLINE) {
-            updateState { it.copy(problem = "Using Needle 3 offline. Configure an API in Settings to switch.") }
+        if (next == prefs.engineMode) {
+            updateState { it.copy(problem = "Add an API key in the Your API tab to switch.") }
             return
         }
         switchEngineMode(next)
@@ -230,6 +257,13 @@ class SessionController(private val appContext: Context) {
         }
     }
 
+    fun updateBubbleScale(scale: Float) {
+        val clamped = scale.coerceIn(AppPreferences.MIN_BUBBLE_SCALE, AppPreferences.MAX_BUBBLE_SCALE)
+        prefs.bubbleScale = clamped
+        updateState { it.copy(bubbleScale = clamped) }
+        overlay.updateScale(clamped)
+    }
+
     fun switchVoiceChoice(choice: VoiceChoice) {
         prefs.voiceChoice = choice
         updateState { it.copy(voiceChoice = choice, problem = "") }
@@ -244,6 +278,69 @@ class SessionController(private val appContext: Context) {
         refreshPermissionsAndModels()
     }
 
+    // MARK: - Offline Model Manager (Download / Use / Delete)
+
+    suspend fun downloadOfflinePack(pack: OfflinePack, onProgress: (Float) -> Unit): Result<Unit> {
+        val res = OfflineModelManager.download(appContext, pack, onProgress)
+        if (res.isFailure) return Result.failure(res.exceptionOrNull()!!)
+        if (pack == OfflinePack.NEEDLE3) {
+            needleEngine.ensureLoaded()
+        } else {
+            needleEngine.ensureLoaded()
+            needleEngine.reloadExtraPacks()
+        }
+        refreshPermissionsAndModels()
+        return Result.success(Unit)
+    }
+
+    fun activateOfflinePack(pack: OfflinePack) {
+        if (!OfflineModelManager.isInstalled(appContext, pack)) return
+        scope.launch {
+            when (pack) {
+                OfflinePack.NEEDLE3 -> {
+                    needleEngine.ensureLoaded()
+                    switchEngineMode(EngineMode.NEEDLE3_OFFLINE)
+                }
+                OfflinePack.WHISTLE -> {
+                    needleEngine.ensureLoaded()
+                    needleEngine.reloadExtraPacks()
+                    switchVoiceChoice(VoiceChoice.WHISTLE)
+                }
+                OfflinePack.MIRAGE -> {
+                    needleEngine.ensureLoaded()
+                    needleEngine.reloadExtraPacks()
+                    prefs.mirageEnabled = true
+                }
+            }
+            refreshPermissionsAndModels()
+        }
+    }
+
+    fun deleteOfflinePack(pack: OfflinePack) {
+        OfflineModelManager.delete(appContext, pack)
+        needleEngine.markPackDeleted(pack)
+        when (pack) {
+            OfflinePack.NEEDLE3 -> {
+                if (prefs.engineMode == EngineMode.NEEDLE3_OFFLINE && modelRouter.hasConfiguredApi()) {
+                    prefs.engineMode = EngineMode.BYO_API
+                }
+                modelRouter.rebuild()
+            }
+            OfflinePack.WHISTLE -> {
+                if (prefs.voiceChoice == VoiceChoice.WHISTLE) {
+                    prefs.voiceChoice = VoiceChoice.ANDROID_ON_DEVICE
+                    if (_state.value.isRunning && lastListeningMode) {
+                        scope.launch { restartSpeechPipeline() }
+                    }
+                }
+            }
+            OfflinePack.MIRAGE -> {
+                prefs.mirageEnabled = false
+            }
+        }
+        refreshPermissionsAndModels()
+    }
+
     // MARK: - Session Lifecycle
 
     fun start(listening: Boolean = true) {
@@ -251,11 +348,11 @@ class SessionController(private val appContext: Context) {
         refreshPermissionsAndModels()
         val phone = SkydroidAccessibilityService.instance.value
         if (phone == null) {
-            updateState { it.copy(problem = "Enable Skydroid Screen Control in Accessibility Settings first.") }
+            updateState { it.copy(problem = "Enable Skydroid Screen Control in Accessibility.") }
             return
         }
         if (listening && !_state.value.micGranted) {
-            updateState { it.copy(problem = "Grant Microphone permission to talk to Skydroid.") }
+            updateState { it.copy(problem = "Grant Microphone permission to talk.") }
             return
         }
         lastListeningMode = listening
@@ -341,8 +438,7 @@ class SessionController(private val appContext: Context) {
     fun injectPartial(text: String) {
         val cleaned = text.trim()
         if (cleaned.isEmpty()) return
-        val cur = loop ?: return
-        cur.handlePartial(cleaned)
+        loop?.handlePartial(cleaned)
     }
 
     suspend fun lookJson(): Map<String, Any?> {
@@ -367,6 +463,8 @@ class SessionController(private val appContext: Context) {
         "model" to _state.value.activeModelName,
         "speech" to _state.value.activeSpeechName,
         "needle_ready" to needleEngine.isLoaded,
+        "mirage_active" to _state.value.mirageActive,
+        "bubble_scale" to _state.value.bubbleScale,
         "accessibility" to (SkydroidAccessibilityService.instance.value != null),
         "secrets" to secretStore.present(),
         "uptime_s" to (startedAtMs?.let { (System.currentTimeMillis() - it) / 1000.0 } ?: 0.0),
@@ -428,25 +526,25 @@ class SessionController(private val appContext: Context) {
         return when (val choice = prefs.voiceChoice) {
             VoiceChoice.AUTOMATIC -> when {
                 OfflineModelManager.isInstalled(appContext, OfflinePack.WHISTLE) && needleEngine.hasSpeechPack ->
-                    WhistleSpeechRecognizer(needleEngine) to "whistle (offline)"
+                    WhistleSpeechRecognizer(needleEngine) to "whistle"
                 else -> AndroidSpeechRecognizerAdapter(appContext, preferOffline = true) to "android on-device"
             }
             VoiceChoice.ANDROID_ON_DEVICE ->
                 AndroidSpeechRecognizerAdapter(appContext, preferOffline = true) to "android on-device"
             VoiceChoice.WHISTLE -> {
                 if (!OfflineModelManager.isInstalled(appContext, OfflinePack.WHISTLE)) {
-                    throw IllegalStateException("Download the Whistle pack in Settings → Offline Models first.")
+                    throw IllegalStateException("Download Whistle in Settings first.")
                 }
-                WhistleSpeechRecognizer(needleEngine) to "whistle (offline)"
+                WhistleSpeechRecognizer(needleEngine) to "whistle"
             }
             VoiceChoice.SONIOX -> {
-                if (sonioxKey == null) throw IllegalStateException("Add a Soniox API key in Settings first.")
+                if (sonioxKey == null) throw IllegalStateException("Add a Soniox API key first.")
                 SonioxSpeechRecognizer(apiKey = sonioxKey) to "soniox"
             }
             else -> {
                 val orModel = choice.openRouterModel
                     ?: return AndroidSpeechRecognizerAdapter(appContext, preferOffline = true) to "android on-device"
-                if (openRouterKey == null) throw IllegalStateException("Add an OpenRouter API key in Settings first.")
+                if (openRouterKey == null) throw IllegalStateException("Add an OpenRouter API key first.")
                 OpenRouterSpeechRecognizer(apiKey = openRouterKey, model = orModel) to orModel.wireId
             }
         }
@@ -543,12 +641,14 @@ class SessionController(private val appContext: Context) {
     }
 
     private fun snapshotState(): SessionUiState = SessionUiState(
+        onboardingCompleted = prefs.onboardingCompleted,
         engineMode = prefs.engineMode,
         apiBackend = prefs.apiBackend,
         openRouterModelId = prefs.openRouterModelId,
         voiceChoice = prefs.voiceChoice,
         skipCountdowns = prefs.skipActionCountdowns,
         overlayEnabled = prefs.overlayEnabled,
+        bubbleScale = prefs.bubbleScale,
         hybridThreshold = prefs.hybridConfidenceThreshold,
         customEndpoint = prefs.customEndpoint,
     )

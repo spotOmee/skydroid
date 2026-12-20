@@ -70,7 +70,7 @@ object ActionPrompt {
             - Emit every action you can decide from this screen, in order, then stop. Unless you emitted done, you will then be shown the new screen. Stop after an action that leads to a screen you cannot see yet.
             - Prefer tap <n> on the most specific control. Match its label, position and icon. For a new post choose "Compose post" or "New post" over a generic "add"; opening a draft is not permission to press Post. Use tap_xy only for something in the screenshot that no listed element fits. Copy its y from a listed element in the same row and its x from one in the same column; otherwise $readPoint.
             - A key listed as "unlabelled key" is on screen but Android gave no name for it: tell which key it is from the screenshot at that position.
-            - The small floating Skydroid pill overlay is this assistant's own status. Ignore it.
+            - The small floating Skydroid bubble overlay is this assistant's own status. Ignore it.
             - type needs a focused field: tap the field first unless the keyboard is up.
             - Right before an action that sends, posts, pays, buys or deletes, emit confirm "<what it will do>".
             - Answer questions with say, from what is on the screen.

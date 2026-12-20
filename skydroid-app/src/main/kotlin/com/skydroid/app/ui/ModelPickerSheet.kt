@@ -65,11 +65,10 @@ fun ModelPickerSheet(
     ) {
         Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("Select Action Model", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = SkydroidColors.TextPrimary, modifier = Modifier.weight(1f))
+                Text("Models", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = SkydroidColors.TextPrimary, modifier = Modifier.weight(1f))
                 TextButton(onClick = onDismiss) { Text("Done") }
             }
 
-            // Built-in Needle 3 option at the very top
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -80,19 +79,15 @@ fun ModelPickerSheet(
                     .padding(vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text("Needle 3 (Offline · Default)", fontWeight = FontWeight.Bold, color = SkydroidColors.Accent, fontSize = 15.sp)
-                    Text("Built-in on-device tool-calling model · 0 KB sent online", fontSize = 12.sp, color = SkydroidColors.TextSecondary)
-                }
+                Text("Needle 3", fontWeight = FontWeight.Bold, color = SkydroidColors.Accent, fontSize = 15.sp, modifier = Modifier.weight(1f))
                 if (state.engineMode == EngineMode.NEEDLE3_OFFLINE) {
                     Icon(Icons.Default.CheckCircle, contentDescription = null, tint = SkydroidColors.Accent)
                 }
             }
 
             HorizontalDivider()
-            Spacer(Modifier.height(8.dp))
+            Spacer(Modifier.height(6.dp))
 
-            // OpenRouter routing preference chips
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
                 listOf(OpenRouterRouting.RECOMMENDED, OpenRouterRouting.LATENCY, OpenRouterRouting.PRICE).forEach { rt ->
                     val selected = routing == rt
@@ -101,7 +96,7 @@ fun ModelPickerSheet(
                             rt.title,
                             fontSize = 11.sp,
                             fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
-                            color = if (selected) SkydroidColors.Accent else SkydroidColors.TextSecondary,
+                            color = if (selected) SkydroidColors.Accent else SkydroidColors.TextPrimary,
                         )
                     }
                 }
@@ -110,7 +105,7 @@ fun ModelPickerSheet(
             OutlinedTextField(
                 value = query,
                 onValueChange = { query = it },
-                placeholder = { Text("Search OpenRouter models…") },
+                placeholder = { Text("Search…") },
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth(),
             )
@@ -148,7 +143,7 @@ fun ModelPickerSheet(
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
                             Text(m.name, color = SkydroidColors.TextPrimary, fontSize = 14.sp, fontWeight = FontWeight.Medium)
-                            Text("${m.provider} · ${m.inputPrice} in / ${m.outputPrice} out", color = SkydroidColors.TextSecondary, fontSize = 11.sp)
+                            Text("${m.inputPrice} / ${m.outputPrice}", color = SkydroidColors.Accent, fontSize = 11.sp)
                         }
                         if (active) {
                             Icon(Icons.Default.CheckCircle, contentDescription = null, tint = SkydroidColors.Accent)
@@ -156,8 +151,8 @@ fun ModelPickerSheet(
                         IconButton(onClick = { session.catalog.toggleFavorite(m.id) }) {
                             Icon(
                                 Icons.Default.Star,
-                                contentDescription = "Pin favorite",
-                                tint = if (pinned) SkydroidColors.Warning else SkydroidColors.TextSecondary,
+                                contentDescription = "Pin",
+                                tint = if (pinned) SkydroidColors.Warning else SkydroidColors.TextPrimary,
                             )
                         }
                     }

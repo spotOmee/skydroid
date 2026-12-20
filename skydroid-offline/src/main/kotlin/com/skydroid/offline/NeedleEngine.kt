@@ -16,9 +16,9 @@ import java.security.MessageDigest
  */
 class NeedleEngine(private val context: Context) {
     private val mutex = Mutex()
-    private var weightsReady = false
-    private var speechLoaded = false
-    private var visionLoaded = false
+    @Volatile private var weightsReady = false
+    @Volatile private var speechLoaded = false
+    @Volatile private var visionLoaded = false
     private var activeToolsKey: String? = null
 
     val isNativeAvailable: Boolean get() = NeedleNative.loaded
@@ -30,7 +30,12 @@ class NeedleEngine(private val context: Context) {
         mutex.withLock {
             if (weightsReady) return@withLock Result.success(Unit)
             if (!NeedleNative.loaded) {
-                return@withLock Result.failure(IllegalStateException("Native Needle 3 library (libskydroid_needle.so) is unavailable on this ABI."))
+                return@withLock Result.failure(IllegalStateException("Native Needle 3 library unavailable on this ABI."))
+            }
+            if (OfflineModelManager.isNeedleRemoved(context) &&
+                !OfflineModelManager.localFile(context, OfflinePack.NEEDLE3).isFile
+            ) {
+                return@withLock Result.failure(IllegalStateException("Needle 3 not downloaded. Open Settings → Offline Models."))
             }
             try {
                 val modelFile = ensureNeedleAssetExtracted()
@@ -41,15 +46,8 @@ class NeedleEngine(private val context: Context) {
                     return@withLock Result.failure(IllegalStateException("Needle 3 failed to load: $err"))
                 }
                 weightsReady = true
-                // Load optional downloaded companions if present.
-                val whistle = OfflineModelManager.localFile(context, OfflinePack.WHISTLE)
-                if (whistle.isFile && NeedleNative.nativeLoadExtraFile(whistle.absolutePath) >= 0) {
-                    speechLoaded = (NeedleNative.nativeModels() and NeedleNative.MODEL_SPEECH) != 0
-                }
-                val mirage = OfflineModelManager.localFile(context, OfflinePack.MIRAGE)
-                if (mirage.isFile && NeedleNative.nativeLoadExtraFile(mirage.absolutePath) >= 0) {
-                    visionLoaded = (NeedleNative.nativeModels() and NeedleNative.MODEL_VISION) != 0
-                }
+                activeToolsKey = null
+                loadExtraPacksLocked()
                 Result.success(Unit)
             } catch (e: Throwable) {
                 Result.failure(e)
@@ -60,14 +58,29 @@ class NeedleEngine(private val context: Context) {
     suspend fun reloadExtraPacks() = withContext(Dispatchers.IO) {
         mutex.withLock {
             if (!weightsReady) return@withLock
-            val whistle = OfflineModelManager.localFile(context, OfflinePack.WHISTLE)
-            if (whistle.isFile && !speechLoaded && NeedleNative.nativeLoadExtraFile(whistle.absolutePath) >= 0) {
-                speechLoaded = (NeedleNative.nativeModels() and NeedleNative.MODEL_SPEECH) != 0
+            loadExtraPacksLocked()
+        }
+    }
+
+    private fun loadExtraPacksLocked() {
+        val whistle = OfflineModelManager.localFile(context, OfflinePack.WHISTLE)
+        if (whistle.isFile && !speechLoaded && NeedleNative.nativeLoadExtraFile(whistle.absolutePath) >= 0) {
+            speechLoaded = (NeedleNative.nativeModels() and NeedleNative.MODEL_SPEECH) != 0
+        }
+        val mirage = OfflineModelManager.localFile(context, OfflinePack.MIRAGE)
+        if (mirage.isFile && !visionLoaded && NeedleNative.nativeLoadExtraFile(mirage.absolutePath) >= 0) {
+            visionLoaded = (NeedleNative.nativeModels() and NeedleNative.MODEL_VISION) != 0
+        }
+    }
+
+    fun markPackDeleted(pack: OfflinePack) {
+        when (pack) {
+            OfflinePack.NEEDLE3 -> {
+                weightsReady = false
+                activeToolsKey = null
             }
-            val mirage = OfflineModelManager.localFile(context, OfflinePack.MIRAGE)
-            if (mirage.isFile && !visionLoaded && NeedleNative.nativeLoadExtraFile(mirage.absolutePath) >= 0) {
-                visionLoaded = (NeedleNative.nativeModels() and NeedleNative.MODEL_VISION) != 0
-            }
+            OfflinePack.WHISTLE -> speechLoaded = false
+            OfflinePack.MIRAGE -> visionLoaded = false
         }
     }
 
@@ -90,7 +103,6 @@ class NeedleEngine(private val context: Context) {
                     }
                     activeToolsKey = toolsKey
                 } else {
-                    // Always reset between turns to prevent history leakage across screenshots.
                     NeedleNative.nativeReset()
                 }
                 val raw = NeedleNative.nativeComplete(userInput, maxNewTokens)
@@ -106,18 +118,14 @@ class NeedleEngine(private val context: Context) {
     suspend fun embed(text: String): FloatArray? {
         if (!ensureLoaded().isSuccess) return null
         return withContext(Dispatchers.IO) {
-            mutex.withLock {
-                NeedleNative.nativeEmbed(text)
-            }
+            mutex.withLock { NeedleNative.nativeEmbed(text) }
         }
     }
 
     suspend fun transcribe(pcmFloat: FloatArray, language: String = "en"): String? {
         if (!ensureLoaded().isSuccess || !speechLoaded) return null
         return withContext(Dispatchers.IO) {
-            mutex.withLock {
-                NeedleNative.nativeTranscribe(pcmFloat, language, null)
-            }
+            mutex.withLock { NeedleNative.nativeTranscribe(pcmFloat, language, null) }
         }
     }
 
@@ -145,13 +153,14 @@ class NeedleEngine(private val context: Context) {
         val digest = sha256(tmp)
         if (digest != OfflinePack.NEEDLE3.sha256) {
             tmp.delete()
-            throw IllegalStateException("Bundled needle3.cact checksum mismatch (got $digest)")
+            throw IllegalStateException("Bundled needle3.cact checksum mismatch")
         }
         if (target.exists()) target.delete()
         if (!tmp.renameTo(target)) {
             tmp.copyTo(target, overwrite = true)
             tmp.delete()
         }
+        OfflineModelManager.setNeedleRemoved(context, false)
         return target
     }
 

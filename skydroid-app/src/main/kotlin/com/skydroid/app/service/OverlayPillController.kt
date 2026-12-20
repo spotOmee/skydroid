@@ -15,13 +15,15 @@ import android.view.View
 import android.view.WindowManager
 import android.widget.LinearLayout
 import android.widget.TextView
+import com.skydroid.app.session.AppPreferences
 import com.skydroid.app.session.SessionController
 import com.skydroid.app.session.SessionUiState
 import com.skydroid.protocol.AgentPhase
 
 /**
- * Draggable floating status pill (Android counterpart to Stardive's Dynamic Island)
- * with live label, heard text, Stop/Cancel button, and one-tap Needle 3 <-> API switch chip.
+ * Draggable & resizable **Floating Bubble** overlay with live label, heard text, Stop/Cancel
+ * button, one-tap Needle 3 <-> API switch chip, and a subtle drag handle underneath to scale
+ * the bubble size smoothly up or down.
  */
 class OverlayPillController(
     private val context: Context,
@@ -30,17 +32,22 @@ class OverlayPillController(
     private val wm = context.getSystemService(Context.WINDOW_SERVICE) as WindowManager
     private val handler = Handler(Looper.getMainLooper())
     private var root: LinearLayout? = null
+    private var bubbleCard: LinearLayout? = null
     private var titleView: TextView? = null
     private var modeChip: TextView? = null
     private var actionBtn: TextView? = null
     private var detailView: TextView? = null
+    private var resizeHandle: View? = null
     private var params: WindowManager.LayoutParams? = null
     private var expanded = false
+    private var currentScale = 1.0f
 
     fun show(state: SessionUiState) {
         handler.post {
             if (!Settings.canDrawOverlays(context)) return@post
+            currentScale = state.bubbleScale
             if (root != null) {
+                applyScale(currentScale)
                 render(state)
                 return@post
             }
@@ -55,11 +62,13 @@ class OverlayPillController(
                 gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
                 y = dp(40)
             }
-            attachDrag(layout, lp)
+            bubbleCard?.let { attachDrag(it, lp) }
+            resizeHandle?.let { attachResize(it) }
             root = layout
             params = lp
             try {
                 wm.addView(layout, lp)
+                applyScale(currentScale)
                 render(state)
             } catch (_: Throwable) {
                 root = null
@@ -69,7 +78,22 @@ class OverlayPillController(
 
     fun update(state: SessionUiState) {
         handler.post {
-            if (root != null) render(state)
+            if (root != null) {
+                if (state.bubbleScale != currentScale) {
+                    currentScale = state.bubbleScale
+                    applyScale(currentScale)
+                }
+                render(state)
+            }
+        }
+    }
+
+    fun updateScale(scale: Float) {
+        handler.post {
+            currentScale = scale.coerceIn(AppPreferences.MIN_BUBBLE_SCALE, AppPreferences.MAX_BUBBLE_SCALE)
+            if (root != null) {
+                applyScale(currentScale)
+            }
         }
     }
 
@@ -83,21 +107,27 @@ class OverlayPillController(
                 }
             }
             root = null
+            bubbleCard = null
+            resizeHandle = null
         }
     }
 
     @SuppressLint("SetTextI18n")
     private fun buildView(): LinearLayout {
+        val wrapper = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
+        }
+
         val bg = GradientDrawable().apply {
             shape = GradientDrawable.RECTANGLE
             cornerRadius = dp(24).toFloat()
-            setColor(Color.parseColor("#E60D1320"))
+            setColor(Color.parseColor("#E80D1320"))
             setStroke(dp(1), Color.parseColor("#38BDF8"))
         }
-        val container = LinearLayout(context).apply {
+        val card = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
             background = bg
-            setPadding(dp(14), dp(8), dp(14), dp(8))
             elevation = dp(10).toFloat()
         }
         val topRow = LinearLayout(context).apply {
@@ -106,13 +136,9 @@ class OverlayPillController(
         }
         val title = TextView(context).apply {
             setTextColor(Color.WHITE)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
-            setPadding(0, 0, dp(10), 0)
         }
         val mode = TextView(context).apply {
             setTextColor(Color.parseColor("#38BDF8"))
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
-            setPadding(dp(8), dp(3), dp(8), dp(3))
             background = GradientDrawable().apply {
                 cornerRadius = dp(12).toFloat()
                 setColor(Color.parseColor("#2638BDF8"))
@@ -121,31 +147,77 @@ class OverlayPillController(
         }
         val btn = TextView(context).apply {
             setTextColor(Color.WHITE)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
-            setPadding(dp(10), dp(3), dp(10), dp(3))
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT,
-            ).apply { leftMargin = dp(8) }
         }
         val detail = TextView(context).apply {
             setTextColor(Color.parseColor("#CBD5E1"))
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
             maxLines = 2
             visibility = View.GONE
-            setPadding(0, dp(4), 0, 0)
         }
         topRow.addView(title)
         topRow.addView(mode)
         topRow.addView(btn)
-        container.addView(topRow)
-        container.addView(detail)
+        card.addView(topRow)
+        card.addView(detail)
 
+        // Subtle interactive resize drag handle directly underneath the Floating Bubble.
+        val handleContainer = LinearLayout(context).apply {
+            gravity = Gravity.CENTER
+            setPadding(dp(18), dp(6), dp(18), dp(6))
+        }
+        val handleBar = View(context).apply {
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE
+                cornerRadius = dp(4).toFloat()
+                setColor(Color.parseColor("#99CBD5E1"))
+            }
+        }
+        handleContainer.addView(handleBar, LinearLayout.LayoutParams(dp(36), dp(4)))
+
+        wrapper.addView(card)
+        wrapper.addView(handleContainer)
+
+        bubbleCard = card
         titleView = title
         modeChip = mode
         actionBtn = btn
         detailView = detail
-        return container
+        resizeHandle = handleContainer
+        return wrapper
+    }
+
+    private fun applyScale(s: Float) {
+        val card = bubbleCard ?: return
+        (card.background as? GradientDrawable)?.cornerRadius = dpF(24f * s)
+        card.setPadding(dp(14f * s), dp(8f * s), dp(14f * s), dp(8f * s))
+        titleView?.apply {
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f * s)
+            setPadding(0, 0, dp(10f * s), 0)
+        }
+        modeChip?.apply {
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f * s)
+            setPadding(dp(8f * s), dp(3f * s), dp(8f * s), dp(3f * s))
+            (background as? GradientDrawable)?.cornerRadius = dpF(12f * s)
+        }
+        actionBtn?.apply {
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f * s)
+            setPadding(dp(10f * s), dp(3f * s), dp(10f * s), dp(3f * s))
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            ).apply { leftMargin = dp(8f * s) }
+            (background as? GradientDrawable)?.cornerRadius = dpF(12f * s)
+        }
+        detailView?.apply {
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f * s)
+            setPadding(0, dp(4f * s), 0, 0)
+        }
+        val rootView = root ?: return
+        val lp = params ?: return
+        try {
+            wm.updateViewLayout(rootView, lp)
+        } catch (_: Throwable) {
+            // Ignore detached view race.
+        }
     }
 
     @SuppressLint("SetTextI18n")
@@ -158,21 +230,21 @@ class OverlayPillController(
             AgentPhase.DONE -> "#4ADE80"
             AgentPhase.ERROR -> "#F87171"
         }
-        (root?.background as? GradientDrawable)?.setStroke(dp(1), Color.parseColor(strokeColor))
+        (bubbleCard?.background as? GradientDrawable)?.setStroke(dp(1.2f * currentScale), Color.parseColor(strokeColor))
         titleView?.text = if (state.countdown != null) "${state.label} ${state.countdown}s" else state.label
         modeChip?.text = state.engineMode.shortTitle
         actionBtn?.apply {
             if (state.countdown != null) {
                 text = "Cancel"
                 background = GradientDrawable().apply {
-                    cornerRadius = dp(12).toFloat()
+                    cornerRadius = dpF(12f * currentScale)
                     setColor(Color.parseColor("#C2410C"))
                 }
                 setOnClickListener { session.cancelConfirmation() }
             } else {
                 text = "Stop"
                 background = GradientDrawable().apply {
-                    cornerRadius = dp(12).toFloat()
+                    cornerRadius = dpF(12f * currentScale)
                     setColor(Color.parseColor("#B91C1C"))
                 }
                 setOnClickListener { session.stop() }
@@ -209,7 +281,7 @@ class OverlayPillController(
                     lp.x = initX + dx
                     lp.y = initY + dy
                     try {
-                        wm.updateViewLayout(view, lp)
+                        root?.let { wm.updateViewLayout(it, lp) }
                     } catch (_: Throwable) {
                         // Ignore.
                     }
@@ -227,6 +299,36 @@ class OverlayPillController(
         }
     }
 
-    private fun dp(v: Int): Int =
-        TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v.toFloat(), context.resources.displayMetrics).toInt()
+    @SuppressLint("ClickableViewAccessibility")
+    private fun attachResize(handle: View) {
+        var startY = 0f
+        var startScale = 1.0f
+        handle.setOnTouchListener { _, event ->
+            when (event.action) {
+                MotionEvent.ACTION_DOWN -> {
+                    startY = event.rawY
+                    startScale = currentScale
+                    true
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    val deltaDp = (event.rawY - startY) / context.resources.displayMetrics.density
+                    val next = (startScale + deltaDp / 160f)
+                        .coerceIn(AppPreferences.MIN_BUBBLE_SCALE, AppPreferences.MAX_BUBBLE_SCALE)
+                    currentScale = next
+                    applyScale(next)
+                    true
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    session.updateBubbleScale(currentScale)
+                    true
+                }
+                else -> false
+            }
+        }
+    }
+
+    private fun dp(v: Int): Int = dpF(v.toFloat()).toInt()
+    private fun dp(v: Float): Int = dpF(v).toInt()
+    private fun dpF(v: Float): Float =
+        TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v, context.resources.displayMetrics)
 }
