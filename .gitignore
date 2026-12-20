@@ -1,0 +1,44 @@
+# Android / Gradle
+*.iml
+.gradle/
+local.properties
+/.idea/
+.acside/
+.DS_Store
+/build/
+**/build/
+/captures/
+.externalNativeBuild/
+.cxx/
+
+# Downloaded / Bundled large model weights (fetched in CI with SHA-256 verification)
+skydroid-app/src/main/assets/models/*.cact
+skydroid-offline/src/main/jniLibs/arm64-v8a/libskydroid_cactus.so
+skydroid-offline/src/main/cpp/cactus/
+
+# Cryptographic & Signing Keys
+*.keystore
+*.jks
+*.p12
+*.pem
+*.key
+*.pk8
+id_rsa*
+id_ed25519*
+
+# Environment & Secrets
+*.env*
+secrets.*
+tools/dev-keys.local.sh
+Config/Local.xcconfig
+
+# Legacy / misc
+__pycache__/
+*.ipa
+DerivedData/
+xcuserdata/
+*.xcuserstate
+*.xcodeproj/
+.build/
+.swiftpm/
+Package.resolved

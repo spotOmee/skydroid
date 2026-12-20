@@ -1,0 +1,5 @@
+<resources>
+    <string name="app_name">Skydroid</string>
+    <string name="accessibility_service_label">Skydroid Screen Control</string>
+    <string name="accessibility_service_description">Lets Skydroid read visible screen controls and perform taps, typing, scrolling, and navigation when you start a voice session. Offline by default with Needle 3.</string>
+</resources>
