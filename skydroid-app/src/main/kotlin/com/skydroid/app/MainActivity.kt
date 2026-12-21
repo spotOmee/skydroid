@@ -7,6 +7,7 @@ import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -62,6 +63,10 @@ class MainActivity : ComponentActivity() {
             SkydroidTheme(appearanceMode = state.appearanceMode) {
                 var showingSettings by remember { mutableStateOf(false) }
                 var showingModelPicker by remember { mutableStateOf(false) }
+
+                BackHandler(enabled = showingSettings && !showingModelPicker) {
+                    showingSettings = false
+                }
 
                 val micLauncher = rememberLauncherForActivityResult(
                     ActivityResultContracts.RequestPermission(),

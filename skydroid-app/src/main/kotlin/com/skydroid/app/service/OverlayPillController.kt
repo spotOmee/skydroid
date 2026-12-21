@@ -147,6 +147,7 @@ class OverlayPillController(
         val title = TextView(context)
         val mode = TextView(context).apply {
             background = GradientDrawable()
+            contentDescription = "Switch mode"
             setOnClickListener { session.cycleQuickMode() }
         }
         val btn = TextView(context)
@@ -162,6 +163,7 @@ class OverlayPillController(
 
         val handleContainer = LinearLayout(context).apply {
             gravity = Gravity.CENTER
+            contentDescription = "Drag vertically to resize bubble"
             setPadding(dp(24), dp(8), dp(24), dp(8))
         }
         val bar = View(context).apply {
@@ -223,13 +225,13 @@ class OverlayPillController(
     @SuppressLint("SetTextI18n")
     private fun render(state: SessionUiState) {
         val dark = isDark(state.appearanceMode)
-        val fill = Color.parseColor(if (dark) "#EB1C1C1E" else "#F0FFFFFF")
+        val fill = Color.parseColor(if (dark) "#EB1C1C1E" else "#F2FFFFFF")
         val ink = Color.parseColor(if (dark) "#FFFFFF" else "#000000")
         val inkMuted = Color.parseColor(if (dark) "#AEAEB2" else "#52525B")
         val accent = Color.parseColor(if (dark) "#30D158" else "#FF9500")
-        val accentText = Color.parseColor(if (dark) "#30D158" else "#C26400")
+        val accentText = Color.parseColor(if (dark) "#30D158" else "#A85000")
         val accentSoft = Color.parseColor(if (dark) "#2630D158" else "#1FFF9500")
-        val danger = Color.parseColor(if (dark) "#FF453A" else "#FF3B30")
+        val danger = Color.parseColor(if (dark) "#FF453A" else "#D70015")
         val handle = Color.parseColor(if (dark) "#8E8E93" else "#AEAEB2")
 
         val strokeColor = if (state.phase == AgentPhase.ERROR) danger else accent
@@ -249,8 +251,8 @@ class OverlayPillController(
         (handleBar?.background as? GradientDrawable)?.setColor(handle)
 
         actionBtn?.apply {
-            setTextColor(Color.WHITE)
             if (state.countdown != null) {
+                setTextColor(Color.BLACK)
                 text = "Cancel"
                 background = GradientDrawable().apply {
                     cornerRadius = dpF(12f * currentScale)
@@ -258,6 +260,7 @@ class OverlayPillController(
                 }
                 setOnClickListener { session.cancelConfirmation() }
             } else {
+                setTextColor(Color.WHITE)
                 text = "Stop"
                 background = GradientDrawable().apply {
                     cornerRadius = dpF(12f * currentScale)

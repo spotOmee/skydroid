@@ -124,7 +124,7 @@ jobs:
       - name: Collect Output APK
         run: |
           mkdir -p final-apk
-          find skydroid-app/build/outputs/apk -name "*.apk" -exec cp {} final-apk/skydroid-v0.3.0-arm64-v8a.apk \;
+          find skydroid-app/build/outputs/apk -name "*.apk" -exec cp {} final-apk/skydroid-v0.4.0-arm64-v8a.apk \;
           ls -lh final-apk/
           sha256sum final-apk/*.apk > final-apk/SHA256SUMS.txt
           cat final-apk/SHA256SUMS.txt
@@ -143,7 +143,7 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          TAG="v0.3.0-build-${{ github.run_number }}"
+          TAG="v0.4.0-build-${{ github.run_number }}"
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" final-apk/* --clobber
           else
