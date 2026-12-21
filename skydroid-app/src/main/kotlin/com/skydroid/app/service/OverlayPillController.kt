@@ -2,6 +2,7 @@ package com.skydroid.app.service
 
 import android.annotation.SuppressLint
 import android.content.Context
+import android.content.res.Configuration
 import android.graphics.Color
 import android.graphics.PixelFormat
 import android.graphics.drawable.GradientDrawable
@@ -15,15 +16,16 @@ import android.view.View
 import android.view.WindowManager
 import android.widget.LinearLayout
 import android.widget.TextView
+import com.skydroid.app.session.AppearanceMode
 import com.skydroid.app.session.AppPreferences
 import com.skydroid.app.session.SessionController
 import com.skydroid.app.session.SessionUiState
 import com.skydroid.protocol.AgentPhase
 
 /**
- * Draggable & resizable **Floating Bubble** overlay with live label, heard text, Stop/Cancel
- * button, one-tap Needle 3 <-> API switch chip, and a subtle drag handle underneath to scale
- * the bubble size smoothly up or down.
+ * Draggable & resizable monochromatic **Floating Bubble** overlay:
+ * - Light mode: off-white glass + black ink + Apple Orange (#FF9500) accent
+ * - Dark mode: true dark cool-grey glass + white ink + Apple Green (#30D158) accent
  */
 class OverlayPillController(
     private val context: Context,
@@ -37,6 +39,7 @@ class OverlayPillController(
     private var modeChip: TextView? = null
     private var actionBtn: TextView? = null
     private var detailView: TextView? = null
+    private var handleBar: View? = null
     private var resizeHandle: View? = null
     private var params: WindowManager.LayoutParams? = null
     private var expanded = false
@@ -109,6 +112,16 @@ class OverlayPillController(
             root = null
             bubbleCard = null
             resizeHandle = null
+            handleBar = null
+        }
+    }
+
+    private fun isDark(mode: AppearanceMode): Boolean = when (mode) {
+        AppearanceMode.LIGHT -> false
+        AppearanceMode.DARK -> true
+        AppearanceMode.SYSTEM -> {
+            val mask = context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK
+            mask == Configuration.UI_MODE_NIGHT_YES
         }
     }
 
@@ -118,12 +131,9 @@ class OverlayPillController(
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
         }
-
         val bg = GradientDrawable().apply {
             shape = GradientDrawable.RECTANGLE
             cornerRadius = dp(24).toFloat()
-            setColor(Color.parseColor("#E80D1320"))
-            setStroke(dp(1), Color.parseColor("#38BDF8"))
         }
         val card = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
@@ -134,22 +144,13 @@ class OverlayPillController(
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
-        val title = TextView(context).apply {
-            setTextColor(Color.WHITE)
-        }
+        val title = TextView(context)
         val mode = TextView(context).apply {
-            setTextColor(Color.parseColor("#38BDF8"))
-            background = GradientDrawable().apply {
-                cornerRadius = dp(12).toFloat()
-                setColor(Color.parseColor("#2638BDF8"))
-            }
+            background = GradientDrawable()
             setOnClickListener { session.cycleQuickMode() }
         }
-        val btn = TextView(context).apply {
-            setTextColor(Color.WHITE)
-        }
+        val btn = TextView(context)
         val detail = TextView(context).apply {
-            setTextColor(Color.parseColor("#CBD5E1"))
             maxLines = 2
             visibility = View.GONE
         }
@@ -159,19 +160,17 @@ class OverlayPillController(
         card.addView(topRow)
         card.addView(detail)
 
-        // Subtle interactive resize drag handle directly underneath the Floating Bubble.
         val handleContainer = LinearLayout(context).apply {
             gravity = Gravity.CENTER
-            setPadding(dp(18), dp(6), dp(18), dp(6))
+            setPadding(dp(24), dp(8), dp(24), dp(8))
         }
-        val handleBar = View(context).apply {
+        val bar = View(context).apply {
             background = GradientDrawable().apply {
                 shape = GradientDrawable.RECTANGLE
                 cornerRadius = dp(4).toFloat()
-                setColor(Color.parseColor("#99CBD5E1"))
             }
         }
-        handleContainer.addView(handleBar, LinearLayout.LayoutParams(dp(36), dp(4)))
+        handleContainer.addView(bar, LinearLayout.LayoutParams(dp(38), dp(4)))
 
         wrapper.addView(card)
         wrapper.addView(handleContainer)
@@ -181,6 +180,7 @@ class OverlayPillController(
         modeChip = mode
         actionBtn = btn
         detailView = detail
+        handleBar = bar
         resizeHandle = handleContainer
         return wrapper
     }
@@ -222,35 +222,52 @@ class OverlayPillController(
 
     @SuppressLint("SetTextI18n")
     private fun render(state: SessionUiState) {
-        val strokeColor = when (state.phase) {
-            AgentPhase.LISTENING -> "#38BDF8"
-            AgentPhase.THINKING -> "#818CF8"
-            AgentPhase.ACTING -> "#60A5FA"
-            AgentPhase.CONFIRMING -> "#FB923C"
-            AgentPhase.DONE -> "#4ADE80"
-            AgentPhase.ERROR -> "#F87171"
+        val dark = isDark(state.appearanceMode)
+        val fill = Color.parseColor(if (dark) "#EB1C1C1E" else "#F0FFFFFF")
+        val ink = Color.parseColor(if (dark) "#FFFFFF" else "#000000")
+        val inkMuted = Color.parseColor(if (dark) "#AEAEB2" else "#52525B")
+        val accent = Color.parseColor(if (dark) "#30D158" else "#FF9500")
+        val accentText = Color.parseColor(if (dark) "#30D158" else "#C26400")
+        val accentSoft = Color.parseColor(if (dark) "#2630D158" else "#1FFF9500")
+        val danger = Color.parseColor(if (dark) "#FF453A" else "#FF3B30")
+        val handle = Color.parseColor(if (dark) "#8E8E93" else "#AEAEB2")
+
+        val strokeColor = if (state.phase == AgentPhase.ERROR) danger else accent
+        (bubbleCard?.background as? GradientDrawable)?.apply {
+            setColor(fill)
+            setStroke(dp(1.2f * currentScale), strokeColor)
         }
-        (bubbleCard?.background as? GradientDrawable)?.setStroke(dp(1.2f * currentScale), Color.parseColor(strokeColor))
-        titleView?.text = if (state.countdown != null) "${state.label} ${state.countdown}s" else state.label
-        modeChip?.text = state.engineMode.shortTitle
+        titleView?.apply {
+            setTextColor(ink)
+            text = if (state.countdown != null) "${state.label} ${state.countdown}s" else state.label
+        }
+        modeChip?.apply {
+            setTextColor(accentText)
+            (background as? GradientDrawable)?.setColor(accentSoft)
+            text = state.engineMode.shortTitle
+        }
+        (handleBar?.background as? GradientDrawable)?.setColor(handle)
+
         actionBtn?.apply {
+            setTextColor(Color.WHITE)
             if (state.countdown != null) {
                 text = "Cancel"
                 background = GradientDrawable().apply {
                     cornerRadius = dpF(12f * currentScale)
-                    setColor(Color.parseColor("#C2410C"))
+                    setColor(accent)
                 }
                 setOnClickListener { session.cancelConfirmation() }
             } else {
                 text = "Stop"
                 background = GradientDrawable().apply {
                     cornerRadius = dpF(12f * currentScale)
-                    setColor(Color.parseColor("#B91C1C"))
+                    setColor(danger)
                 }
                 setOnClickListener { session.stop() }
             }
         }
         detailView?.apply {
+            setTextColor(inkMuted)
             val showDetail = expanded || state.countdown != null || state.phase == AgentPhase.ERROR
             visibility = if (showDetail && state.heard.isNotBlank()) View.VISIBLE else View.GONE
             text = state.heard

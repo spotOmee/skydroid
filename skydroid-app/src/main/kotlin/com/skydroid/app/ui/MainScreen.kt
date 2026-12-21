@@ -6,7 +6,9 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -38,14 +40,17 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -87,14 +92,16 @@ fun MainScreen(
     onOpenAccessibility: () -> Unit,
     onOpenOverlaySettings: () -> Unit,
 ) {
-    // Left -> Right order: Your API (0) | Hybrid (1) | Needle 3 (2, default)
+    val p = LocalSkydroidPalette.current
+    // Left -> Right: Your API (0) | Hybrid (1) | Needle 3 (2, default)
     val tabs = remember { listOf(EngineMode.BYO_API, EngineMode.HYBRID, EngineMode.NEEDLE3_OFFLINE) }
     val initialPage = remember { tabs.indexOf(state.engineMode).coerceAtLeast(2) }
     val pagerState = rememberPagerState(initialPage = initialPage, pageCount = { tabs.size })
     val scope = rememberCoroutineScope()
     var commandDraft by remember { mutableStateOf("") }
+    val talkInteraction = remember { MutableInteractionSource() }
+    val gearInteraction = remember { MutableInteractionSource() }
 
-    // Sync swipe -> EngineMode
     LaunchedEffect(pagerState.currentPage) {
         val targetMode = tabs[pagerState.currentPage]
         if (state.engineMode != targetMode) {
@@ -102,44 +109,50 @@ fun MainScreen(
         }
     }
 
-    // Sync external mode change (e.g. from Settings or Floating Bubble) -> pager
     LaunchedEffect(state.engineMode) {
         val targetIdx = tabs.indexOf(state.engineMode)
         if (targetIdx >= 0 && pagerState.currentPage != targetIdx) {
-            pagerState.animateScrollToPage(targetIdx)
+            pagerState.animateScrollToPage(
+                page = targetIdx,
+                animationSpec = spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = 460f),
+            )
         }
     }
 
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(SkydroidColors.Background)
+            .background(p.background)
             .statusBarsPadding()
             .navigationBarsPadding()
             .imePadding()
             .padding(horizontal = 18.dp),
     ) {
         Spacer(Modifier.height(14.dp))
-        // Minimal Header + standalone Settings Gear
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
                 text = "Skydroid",
-                color = SkydroidColors.TextPrimary,
-                fontSize = 30.sp,
-                fontWeight = FontWeight.Bold,
+                style = MaterialTheme.typography.headlineMedium,
+                color = p.textPrimary,
                 modifier = Modifier.weight(1f),
             )
-            IconButton(
-                onClick = onOpenSettings,
+            Surface(
+                shape = CircleShape,
+                color = p.surface,
+                shadowElevation = if (p.isDark) 0.dp else 1.dp,
                 modifier = Modifier
                     .size(44.dp)
+                    .pressScale(gearInteraction, 0.93f)
+                    .border(0.5.dp, p.separator, CircleShape)
                     .clip(CircleShape)
-                    .background(SkydroidColors.SurfaceRaised),
+                    .clickable(interactionSource = gearInteraction, indication = null, onClick = onOpenSettings),
             ) {
-                Icon(Icons.Default.Settings, contentDescription = "Settings", tint = SkydroidColors.TextPrimary)
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(Icons.Default.Settings, contentDescription = "Settings", tint = p.textPrimary, modifier = Modifier.size(20.dp))
+                }
             }
         }
 
@@ -147,16 +160,20 @@ fun MainScreen(
         LevelBar(level = if (state.isRunning) state.level else 0f)
         Spacer(Modifier.height(14.dp))
 
-        // Apple-style sliding 3-tab top navigation: Your API | Hybrid | Needle 3
-        AppleSegmentedTabs(
-            tabs = tabs,
+        AppleSegmentedControl(
+            labels = tabs.map { it.shortTitle },
             selectedIndex = pagerState.currentPage,
             onSelect = { index ->
-                scope.launch { pagerState.animateScrollToPage(index) }
+                scope.launch {
+                    pagerState.animateScrollToPage(
+                        page = index,
+                        animationSpec = spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = 480f),
+                    )
+                }
             },
         )
 
-        Spacer(Modifier.height(12.dp))
+        Spacer(Modifier.height(14.dp))
 
         Column(
             modifier = Modifier
@@ -165,7 +182,6 @@ fun MainScreen(
                 .verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            // Smooth horizontal swipe pager between Your API, Hybrid, and Needle 3 views
             HorizontalPager(
                 state = pagerState,
                 modifier = Modifier.fillMaxWidth(),
@@ -190,7 +206,6 @@ fun MainScreen(
                 }
             }
 
-            // Dynamic Setup Checklist — strictly shows ungranted items, hides completely when done.
             if (!state.allPermissionsGranted) {
                 DynamicSetupChecklist(
                     state = state,
@@ -211,14 +226,15 @@ fun MainScreen(
 
             state.utterances.forEach { text ->
                 Surface(
-                    shape = RoundedCornerShape(14.dp),
-                    color = SkydroidColors.Surface,
+                    shape = RoundedCornerShape(16.dp),
+                    color = p.surface,
+                    shadowElevation = if (p.isDark) 0.dp else 0.5.dp,
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Text(
                         text = text,
-                        color = SkydroidColors.TextPrimary,
-                        fontSize = 15.sp,
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = p.textPrimary,
                         modifier = Modifier.padding(14.dp),
                     )
                 }
@@ -226,8 +242,8 @@ fun MainScreen(
             if (state.isRunning && state.heard.isNotBlank() && state.heard != state.utterances.lastOrNull()) {
                 Text(
                     text = state.heard,
-                    color = SkydroidColors.Accent,
-                    fontSize = 14.sp,
+                    color = p.accentText,
+                    style = MaterialTheme.typography.bodyLarge,
                     modifier = Modifier.padding(horizontal = 6.dp),
                 )
             }
@@ -237,8 +253,9 @@ fun MainScreen(
             Spacer(Modifier.height(8.dp))
             Text(
                 text = state.problem,
-                color = SkydroidColors.Danger,
+                color = p.danger,
                 fontSize = 13.sp,
+                fontWeight = FontWeight.Medium,
                 textAlign = TextAlign.Center,
                 modifier = Modifier.fillMaxWidth(),
             )
@@ -253,26 +270,29 @@ fun MainScreen(
             OutlinedTextField(
                 value = commandDraft,
                 onValueChange = { commandDraft = it },
-                placeholder = { Text("Command…", fontSize = 14.sp) },
+                placeholder = { Text("Command…", fontSize = 14.sp, color = p.textSecondary) },
                 singleLine = true,
                 shape = RoundedCornerShape(16.dp),
                 modifier = Modifier.weight(1f),
             )
-            IconButton(
-                onClick = {
-                    val cmd = commandDraft.trim()
-                    if (cmd.isNotEmpty()) {
-                        if (!state.isRunning) session.start(listening = false)
-                        session.injectUtterance(cmd)
-                        commandDraft = ""
-                    }
-                },
+            Surface(
+                shape = CircleShape,
+                color = p.surfaceRaised,
                 modifier = Modifier
                     .size(48.dp)
                     .clip(CircleShape)
-                    .background(SkydroidColors.SurfaceRaised),
+                    .clickable {
+                        val cmd = commandDraft.trim()
+                        if (cmd.isNotEmpty()) {
+                            if (!state.isRunning) session.start(listening = false)
+                            session.injectUtterance(cmd)
+                            commandDraft = ""
+                        }
+                    },
             ) {
-                Icon(Icons.AutoMirrored.Filled.Send, contentDescription = "Send", tint = SkydroidColors.Accent)
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(Icons.AutoMirrored.Filled.Send, contentDescription = "Send", tint = p.textPrimary, modifier = Modifier.size(18.dp))
+                }
             }
         }
 
@@ -281,18 +301,21 @@ fun MainScreen(
             onClick = {
                 if (state.isRunning || state.isStarting) session.stop() else session.start(listening = true)
             },
+            interactionSource = talkInteraction,
             shape = RoundedCornerShape(18.dp),
             colors = ButtonDefaults.buttonColors(
-                containerColor = if (state.isRunning || state.isStarting) SkydroidColors.Danger else SkydroidColors.Accent,
-                contentColor = if (state.isRunning || state.isStarting) Color.White else Color(0xFF04131E),
+                containerColor = if (state.isRunning || state.isStarting) p.danger else p.accent,
+                contentColor = if (state.isRunning || state.isStarting) Color.White else p.onAccent,
             ),
             modifier = Modifier
                 .fillMaxWidth()
-                .height(56.dp),
+                .height(54.dp)
+                .pressScale(talkInteraction, 0.97f),
         ) {
             Icon(
                 if (state.isRunning || state.isStarting) Icons.Default.Close else Icons.Default.PlayArrow,
                 contentDescription = null,
+                modifier = Modifier.size(20.dp),
             )
             Spacer(Modifier.width(8.dp))
             Text(
@@ -301,60 +324,72 @@ fun MainScreen(
                     state.isRunning -> "Stop"
                     else -> "Talk"
                 },
-                fontSize = 18.sp,
+                fontSize = 17.sp,
                 fontWeight = FontWeight.SemiBold,
+                letterSpacing = (-0.2).sp,
             )
         }
         Spacer(Modifier.height(16.dp))
     }
 }
 
+/**
+ * Apple HIG segmented pill control with critically damped sliding thumb & tactile press response.
+ */
 @Composable
-private fun AppleSegmentedTabs(
-    tabs: List<EngineMode>,
+fun AppleSegmentedControl(
+    labels: List<String>,
     selectedIndex: Int,
     onSelect: (Int) -> Unit,
+    accentActiveText: Boolean = true,
 ) {
+    val p = LocalSkydroidPalette.current
     Surface(
-        shape = RoundedCornerShape(14.dp),
-        color = SkydroidColors.Surface,
+        shape = RoundedCornerShape(12.dp),
+        color = p.surfaceRaised,
         modifier = Modifier.fillMaxWidth(),
     ) {
         BoxWithConstraints(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(4.dp),
+                .padding(3.dp),
         ) {
-            val tabWidth = maxWidth / tabs.size
+            val tabWidth = maxWidth / labels.size
             val offsetX by animateDpAsState(
                 targetValue = tabWidth * selectedIndex,
-                animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
-                label = "tabThumb",
+                animationSpec = spring(dampingRatio = 0.9f, stiffness = 540f),
+                label = "segThumb",
             )
-            Box(
+            Surface(
+                shape = RoundedCornerShape(9.dp),
+                color = p.segmentedThumb,
+                shadowElevation = if (p.isDark) 0.dp else 2.dp,
                 modifier = Modifier
                     .offset(x = offsetX)
                     .width(tabWidth)
-                    .height(38.dp)
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(SkydroidColors.Accent),
-            )
+                    .height(36.dp),
+            ) {}
             Row(modifier = Modifier.fillMaxWidth()) {
-                tabs.forEachIndexed { idx, mode ->
+                labels.forEachIndexed { idx, label ->
                     val selected = idx == selectedIndex
+                    val interaction = remember { MutableInteractionSource() }
                     Box(
                         modifier = Modifier
                             .width(tabWidth)
-                            .height(38.dp)
-                            .clip(RoundedCornerShape(10.dp))
-                            .clickable { onSelect(idx) },
+                            .height(36.dp)
+                            .clip(RoundedCornerShape(9.dp))
+                            .clickable(interactionSource = interaction, indication = null) { onSelect(idx) },
                         contentAlignment = Alignment.Center,
                     ) {
                         Text(
-                            text = mode.shortTitle,
-                            color = if (selected) Color(0xFF04131E) else SkydroidColors.TextPrimary,
+                            text = label,
+                            color = when {
+                                selected && accentActiveText -> p.accentText
+                                selected -> p.textPrimary
+                                else -> p.textSecondary
+                            },
                             fontSize = 13.sp,
-                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
                             maxLines = 1,
                         )
                     }
@@ -370,6 +405,7 @@ private fun YourApiTabCard(
     state: SessionUiState,
     onOpenModelPicker: () -> Unit,
 ) {
+    val p = LocalSkydroidPalette.current
     val scope = rememberCoroutineScope()
     val isCustom = state.apiBackend == ApiBackend.CUSTOM
     val activeProvider = when (state.apiBackend) {
@@ -389,53 +425,47 @@ private fun YourApiTabCard(
         mutableStateOf(state.customEndpoint.coordinates == ModelCoordinates.NORMALIZED_1000)
     }
 
-    Surface(
-        shape = RoundedCornerShape(18.dp),
-        color = SkydroidColors.Surface,
-        modifier = Modifier.fillMaxWidth(),
-    ) {
-        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text("Your API", color = SkydroidColors.TextPrimary, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
-                StatusChip(
-                    text = if (state.hasApiConfigured) "Connected" else "Setup",
-                    active = state.hasApiConfigured,
-                )
-            }
+    GroupedCard {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text("Your API", style = MaterialTheme.typography.titleMedium, color = p.textPrimary)
+            StatusChip(text = if (state.hasApiConfigured) "Connected" else "Setup", active = state.hasApiConfigured)
+        }
 
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
-                listOf(
-                    ApiBackend.OPEN_ROUTER_AUTO to "OpenRouter",
-                    ApiBackend.CEREBRAS to "Cerebras",
-                    ApiBackend.GMI to "GMI",
-                    ApiBackend.CUSTOM to "Custom",
-                ).forEach { (backend, label) ->
-                    val selected = state.apiBackend == backend ||
-                        (backend == ApiBackend.OPEN_ROUTER_AUTO && state.apiBackend == ApiBackend.OPEN_ROUTER_MODEL)
-                    FilterChip(
-                        selected = selected,
-                        onClick = { session.updateApiBackend(backend) },
-                        label = { Text(label, fontSize = 11.sp, maxLines = 1) },
-                    )
-                }
-            }
+        Spacer(Modifier.height(10.dp))
+        val backends = listOf(
+            ApiBackend.OPEN_ROUTER_AUTO to "OpenRouter",
+            ApiBackend.CEREBRAS to "Cerebras",
+            ApiBackend.GMI to "GMI",
+            ApiBackend.CUSTOM to "Custom",
+        )
+        val activeIdx = backends.indexOfFirst { (b, _) ->
+            state.apiBackend == b || (b == ApiBackend.OPEN_ROUTER_AUTO && state.apiBackend == ApiBackend.OPEN_ROUTER_MODEL)
+        }.coerceAtLeast(0)
+        AppleSegmentedControl(
+            labels = backends.map { it.second },
+            selectedIndex = activeIdx,
+            accentActiveText = false,
+            onSelect = { idx -> session.updateApiBackend(backends[idx].first) },
+        )
 
-            if (isCustom) {
+        Spacer(Modifier.height(12.dp))
+        if (isCustom) {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedTextField(value = customLabel, onValueChange = { customLabel = it }, label = { Text("Label") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                 OutlinedTextField(value = customUrl, onValueChange = { customUrl = it }, label = { Text("Base URL") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                 OutlinedTextField(value = customModel, onValueChange = { customModel = it }, label = { Text("Model ID") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                 OutlinedTextField(value = customKey, onValueChange = { customKey = it }, label = { Text("API Key") }, visualTransformation = PasswordVisualTransformation(), singleLine = true, modifier = Modifier.fillMaxWidth())
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("Screenshot", color = SkydroidColors.TextPrimary, fontSize = 13.sp, modifier = Modifier.weight(1f))
-                    Switch(checked = sendShot, onCheckedChange = { sendShot = it })
+                    Text("Screenshot", color = p.textPrimary, fontSize = 14.sp, modifier = Modifier.weight(1f))
+                    Switch(checked = sendShot, onCheckedChange = { sendShot = it }, colors = skydroidSwitchColors())
                 }
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("0–1000 coords", color = SkydroidColors.TextPrimary, fontSize = 13.sp, modifier = Modifier.weight(1f))
-                    Switch(checked = norm1000, onCheckedChange = { norm1000 = it })
+                    Text("0–1000 coords", color = p.textPrimary, fontSize = 14.sp, modifier = Modifier.weight(1f))
+                    Switch(checked = norm1000, onCheckedChange = { norm1000 = it }, colors = skydroidSwitchColors())
                 }
                 Button(
                     enabled = customUrl.isNotBlank() && customModel.isNotBlank(),
@@ -452,54 +482,61 @@ private fun YourApiTabCard(
                         )
                         customKey = ""
                     },
-                    modifier = Modifier.fillMaxWidth(),
-                ) { Text("Save Endpoint") }
-            } else if (activeProvider != null) {
-                val saved = session.secretStore.get(activeProvider.secretName) != null
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(state.activeModelName, color = SkydroidColors.TextPrimary, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-                    if (activeProvider == KeyProvider.OPEN_ROUTER) {
-                        TextButton(onClick = onOpenModelPicker) { Text("Models", color = SkydroidColors.Accent, fontSize = 12.sp) }
-                    }
-                }
-                OutlinedTextField(
-                    value = keyDraft,
-                    onValueChange = { keyDraft = it; testFeedback = null },
-                    label = { Text(if (saved) "Replace Key" else "${activeProvider.title} Key") },
-                    visualTransformation = PasswordVisualTransformation(),
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedButton(
-                        enabled = KeyProvider.cleaned(keyDraft) != null || saved,
-                        onClick = {
-                            val k = KeyProvider.cleaned(keyDraft) ?: session.secretStore.get(activeProvider.secretName) ?: return@OutlinedButton
-                            scope.launch { testFeedback = activeProvider.check(k).message }
-                        },
-                    ) { Text("Test", fontSize = 12.sp) }
-                    Button(
-                        enabled = KeyProvider.cleaned(keyDraft) != null,
-                        onClick = {
-                            val k = KeyProvider.cleaned(keyDraft) ?: return@Button
-                            session.secretStore.set(activeProvider.secretName, k)
-                            session.notifySecretsChanged()
-                            keyDraft = ""
-                            testFeedback = "Saved"
-                        },
-                    ) { Text("Save", fontSize = 12.sp) }
-                }
-                testFeedback?.let {
-                    Text(it, color = SkydroidColors.Accent, fontSize = 12.sp)
+                    colors = ButtonDefaults.buttonColors(containerColor = p.accent, contentColor = p.onAccent),
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth().height(46.dp),
+                ) { Text("Save Endpoint", fontWeight = FontWeight.SemiBold) }
+            }
+        } else if (activeProvider != null) {
+            val saved = session.secretStore.get(activeProvider.secretName) != null
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(state.activeModelName, color = p.textPrimary, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                if (activeProvider == KeyProvider.OPEN_ROUTER) {
+                    TextButton(onClick = onOpenModelPicker) { Text("Models", color = p.accentText, fontSize = 13.sp, fontWeight = FontWeight.SemiBold) }
                 }
             }
-
-            VoiceRow(state = state, onSelectVoice = { session.switchVoiceChoice(it) })
+            OutlinedTextField(
+                value = keyDraft,
+                onValueChange = { keyDraft = it; testFeedback = null },
+                label = { Text(if (saved) "Replace Key" else "${activeProvider.title} Key") },
+                visualTransformation = PasswordVisualTransformation(),
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            Spacer(Modifier.height(8.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(
+                    enabled = KeyProvider.cleaned(keyDraft) != null || saved,
+                    shape = RoundedCornerShape(10.dp),
+                    onClick = {
+                        val k = KeyProvider.cleaned(keyDraft) ?: session.secretStore.get(activeProvider.secretName) ?: return@OutlinedButton
+                        scope.launch { testFeedback = activeProvider.check(k).message }
+                    },
+                ) { Text("Test", color = p.textPrimary, fontSize = 13.sp) }
+                Button(
+                    enabled = KeyProvider.cleaned(keyDraft) != null,
+                    shape = RoundedCornerShape(10.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = p.accent, contentColor = p.onAccent),
+                    onClick = {
+                        val k = KeyProvider.cleaned(keyDraft) ?: return@Button
+                        session.secretStore.set(activeProvider.secretName, k)
+                        session.notifySecretsChanged()
+                        keyDraft = ""
+                        testFeedback = "Saved"
+                    },
+                ) { Text("Save", fontSize = 13.sp, fontWeight = FontWeight.SemiBold) }
+            }
+            testFeedback?.let {
+                Text(it, color = p.accentText, fontSize = 12.sp, modifier = Modifier.padding(top = 6.dp))
+            }
         }
+
+        HairlineDivider()
+        VoiceRow(state = state, onSelectVoice = { session.switchVoiceChoice(it) })
     }
 }
 
@@ -509,48 +546,49 @@ private fun HybridTabCard(
     state: SessionUiState,
     onOpenModelPicker: () -> Unit,
 ) {
-    Surface(
-        shape = RoundedCornerShape(18.dp),
-        color = SkydroidColors.Surface,
-        modifier = Modifier.fillMaxWidth(),
-    ) {
-        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text("Hybrid", color = SkydroidColors.TextPrimary, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
-                StatusChip(
-                    text = if (state.hasApiConfigured) "Active" else "Needle 3 Only",
-                    active = state.hasApiConfigured,
-                )
-            }
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text("Confidence", color = SkydroidColors.TextPrimary, fontSize = 14.sp)
-                Text("${(state.hybridThreshold * 100).toInt()}%", color = SkydroidColors.Accent, fontSize = 14.sp, fontWeight = FontWeight.Bold)
-            }
-            Slider(
-                value = state.hybridThreshold,
-                onValueChange = { session.updateHybridThreshold(it) },
-                valueRange = 0.25f..0.90f,
-            )
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable { onOpenModelPicker() },
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text("Escalation Model", color = SkydroidColors.TextPrimary, fontSize = 14.sp)
-                Text(state.apiBackend.title, color = SkydroidColors.Accent, fontSize = 13.sp, maxLines = 1)
-            }
-            VoiceRow(state = state, onSelectVoice = { session.switchVoiceChoice(it) })
+    val p = LocalSkydroidPalette.current
+    GroupedCard {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text("Hybrid", style = MaterialTheme.typography.titleMedium, color = p.textPrimary)
+            StatusChip(text = if (state.hasApiConfigured) "Active" else "Needle 3 Only", active = state.hasApiConfigured)
         }
+        Spacer(Modifier.height(14.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text("Confidence", color = p.textPrimary, fontSize = 14.sp)
+            Text("${(state.hybridThreshold * 100).toInt()}%", color = p.accentText, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+        }
+        Slider(
+            value = state.hybridThreshold,
+            onValueChange = { session.updateHybridThreshold(it) },
+            valueRange = 0.25f..0.90f,
+            colors = SliderDefaults.colors(
+                thumbColor = p.accent,
+                activeTrackColor = p.accent,
+                inactiveTrackColor = p.surfaceRaised,
+            ),
+        )
+        HairlineDivider()
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable { onOpenModelPicker() }
+                .padding(vertical = 8.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text("Escalation Model", color = p.textPrimary, fontSize = 14.sp)
+            Text(state.apiBackend.title, color = p.accentText, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+        }
+        HairlineDivider()
+        VoiceRow(state = state, onSelectVoice = { session.switchVoiceChoice(it) })
     }
 }
 
@@ -559,35 +597,32 @@ private fun Needle3TabCard(
     session: SessionController,
     state: SessionUiState,
 ) {
-    Surface(
-        shape = RoundedCornerShape(18.dp),
-        color = SkydroidColors.Surface,
-        modifier = Modifier.fillMaxWidth(),
-    ) {
-        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text("Needle 3", color = SkydroidColors.TextPrimary, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
-                StatusChip(
-                    text = when {
-                        state.needleReady -> "Ready"
-                        state.needleInstalled -> "Installed"
-                        else -> "Not Downloaded"
-                    },
-                    active = state.needleReady || state.needleInstalled,
-                )
-            }
-            if (state.whistleActive || state.mirageActive) {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    if (state.whistleActive) StatusChip("Whistle", active = true)
-                    if (state.mirageActive) StatusChip("Mirage", active = true)
-                }
-            }
-            VoiceRow(state = state, onSelectVoice = { session.switchVoiceChoice(it) })
+    val p = LocalSkydroidPalette.current
+    GroupedCard {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text("Needle 3", style = MaterialTheme.typography.titleMedium, color = p.textPrimary)
+            StatusChip(
+                text = when {
+                    state.needleReady -> "Ready"
+                    state.needleInstalled -> "Installed"
+                    else -> "Download"
+                },
+                active = state.needleReady || state.needleInstalled,
+            )
         }
+        if (state.whistleActive || state.mirageActive) {
+            Spacer(Modifier.height(10.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (state.whistleActive) StatusChip("Whistle", active = true)
+                if (state.mirageActive) StatusChip("Mirage", active = true)
+            }
+        }
+        HairlineDivider()
+        VoiceRow(state = state, onSelectVoice = { session.switchVoiceChoice(it) })
     }
 }
 
@@ -596,16 +631,17 @@ private fun VoiceRow(
     state: SessionUiState,
     onSelectVoice: (VoiceChoice) -> Unit,
 ) {
+    val p = LocalSkydroidPalette.current
     var expanded by remember { mutableStateOf(false) }
     Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text("Voice", color = SkydroidColors.TextPrimary, fontSize = 14.sp)
+        Text("Voice", color = p.textPrimary, fontSize = 14.sp)
         Box {
             TextButton(onClick = { expanded = true }) {
-                Text(state.voiceChoice.title, color = SkydroidColors.Accent, fontSize = 13.sp)
+                Text(state.voiceChoice.title, color = p.accentText, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
             }
             DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
                 VoiceChoice.entries.forEach { vc ->
@@ -623,20 +659,57 @@ private fun VoiceRow(
 }
 
 @Composable
-private fun StatusChip(text: String, active: Boolean) {
+fun GroupedCard(content: @Composable () -> Unit) {
+    val p = LocalSkydroidPalette.current
+    Surface(
+        shape = RoundedCornerShape(18.dp),
+        color = p.surface,
+        shadowElevation = if (p.isDark) 0.dp else 1.dp,
+        modifier = Modifier
+            .fillMaxWidth()
+            .border(0.5.dp, p.separator.copy(alpha = if (p.isDark) 0.7f else 0.55f), RoundedCornerShape(18.dp)),
+    ) {
+        Column(modifier = Modifier.padding(16.dp)) {
+            content()
+        }
+    }
+}
+
+@Composable
+fun HairlineDivider() {
+    val p = LocalSkydroidPalette.current
+    HorizontalDivider(
+        thickness = 0.5.dp,
+        color = p.separator.copy(alpha = 0.7f),
+        modifier = Modifier.padding(vertical = 4.dp),
+    )
+}
+
+@Composable
+fun StatusChip(text: String, active: Boolean) {
+    val p = LocalSkydroidPalette.current
     Surface(
         shape = RoundedCornerShape(10.dp),
-        color = if (active) Color(0x264ADE80) else SkydroidColors.SurfaceRaised,
+        color = if (active) p.accentSoft else p.surfaceRaised,
     ) {
         Text(
             text = text,
-            color = if (active) SkydroidColors.Success else SkydroidColors.TextPrimary,
-            fontSize = 11.sp,
+            color = if (active) p.accentText else p.textSecondary,
+            style = MaterialTheme.typography.labelSmall,
             fontWeight = FontWeight.SemiBold,
             modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
         )
     }
 }
+
+@Composable
+fun skydroidSwitchColors() = SwitchDefaults.colors(
+    checkedThumbColor = Color.White,
+    checkedTrackColor = LocalSkydroidPalette.current.accent,
+    uncheckedThumbColor = Color.White,
+    uncheckedTrackColor = LocalSkydroidPalette.current.separator,
+    uncheckedBorderColor = Color.Transparent,
+)
 
 @Composable
 private fun DynamicSetupChecklist(
@@ -646,51 +719,50 @@ private fun DynamicSetupChecklist(
     onOpenAccessibility: () -> Unit,
     onOpenOverlaySettings: () -> Unit,
 ) {
-    Surface(
-        shape = RoundedCornerShape(16.dp),
-        color = SkydroidColors.Surface,
-        modifier = Modifier.fillMaxWidth(),
-    ) {
-        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text("Setup Checklist", color = SkydroidColors.TextPrimary, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
-            if (!state.accessibilityEnabled) {
-                PendingPermissionRow("Accessibility", "Enable", onOpenAccessibility)
+    val p = LocalSkydroidPalette.current
+    val pending = buildList {
+        if (!state.accessibilityEnabled) add(Triple("Accessibility", "Enable", onOpenAccessibility))
+        if (!state.micGranted) add(Triple("Microphone", "Allow", onRequestMic))
+        if (!state.notificationsGranted) add(Triple("Notifications", "Allow", onRequestNotifications))
+        if (!state.overlayGranted) add(Triple("Floating Bubble", "Allow", onOpenOverlaySettings))
+    }
+    GroupedCard {
+        Text("Setup Checklist", style = MaterialTheme.typography.titleMedium, color = p.textPrimary)
+        Spacer(Modifier.height(6.dp))
+        pending.forEachIndexed { idx, (label, action, click) ->
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(44.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(label, color = p.textPrimary, fontSize = 14.sp, modifier = Modifier.weight(1f))
+                TextButton(onClick = click) {
+                    Text(action, color = p.accentText, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                }
             }
-            if (!state.micGranted) {
-                PendingPermissionRow("Microphone", "Allow", onRequestMic)
-            }
-            if (!state.notificationsGranted) {
-                PendingPermissionRow("Notifications", "Allow", onRequestNotifications)
-            }
-            if (!state.overlayGranted) {
-                PendingPermissionRow("Floating Bubble", "Allow", onOpenOverlaySettings)
-            }
+            if (idx < pending.lastIndex) HairlineDivider()
         }
     }
 }
 
 @Composable
-private fun PendingPermissionRow(title: String, action: String, onClick: () -> Unit) {
-    Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        Text(title, color = SkydroidColors.TextPrimary, fontSize = 14.sp, modifier = Modifier.weight(1f))
-        TextButton(onClick = onClick) { Text(action, color = SkydroidColors.Accent, fontSize = 13.sp, fontWeight = FontWeight.SemiBold) }
-    }
-}
-
-@Composable
 private fun ConfirmBanner(detail: String, seconds: Int, onCancel: () -> Unit) {
+    val p = LocalSkydroidPalette.current
     Surface(
-        shape = RoundedCornerShape(14.dp),
-        color = Color(0xFF3A1F0A),
-        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(16.dp),
+        color = p.warningSurface,
+        modifier = Modifier
+            .fillMaxWidth()
+            .border(1.dp, p.accent, RoundedCornerShape(16.dp)),
     ) {
         Row(modifier = Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(modifier = Modifier.weight(1f)) {
-                Text("Confirming in ${seconds}s", color = SkydroidColors.Warning, fontWeight = FontWeight.Bold, fontSize = 14.sp)
-                Text(detail, color = SkydroidColors.TextPrimary, fontSize = 13.sp)
+                Text("Confirming in ${seconds}s", color = p.accentText, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                Text(detail, color = p.textPrimary, fontSize = 13.sp)
             }
             TextButton(onClick = onCancel) {
-                Text("Cancel", color = SkydroidColors.Warning, fontWeight = FontWeight.Bold)
+                Text("Cancel", color = p.accentText, fontWeight = FontWeight.Bold)
             }
         }
     }
@@ -698,20 +770,25 @@ private fun ConfirmBanner(detail: String, seconds: Int, onCancel: () -> Unit) {
 
 @Composable
 private fun LevelBar(level: Float) {
-    val animated by animateFloatAsState(targetValue = level.coerceIn(0f, 1f), animationSpec = tween(90), label = "level")
+    val p = LocalSkydroidPalette.current
+    val animated by animateFloatAsState(
+        targetValue = level.coerceIn(0f, 1f),
+        animationSpec = tween(durationMillis = 80),
+        label = "level",
+    )
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .height(6.dp)
+            .height(5.dp)
             .clip(CircleShape)
-            .background(SkydroidColors.SurfaceRaised),
+            .background(p.surfaceRaised),
     ) {
         Box(
             modifier = Modifier
                 .fillMaxWidth(animated.coerceAtLeast(0.02f))
-                .height(6.dp)
+                .height(5.dp)
                 .clip(CircleShape)
-                .background(SkydroidColors.Accent),
+                .background(if (level > 0.02f) p.accent else p.textSecondary.copy(alpha = 0.45f)),
         )
     }
 }

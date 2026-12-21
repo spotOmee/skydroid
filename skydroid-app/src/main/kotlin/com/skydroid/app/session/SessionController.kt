@@ -35,6 +35,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 
 data class SessionUiState(
+    val appearanceMode: AppearanceMode = AppearanceMode.LIGHT,
     val onboardingCompleted: Boolean = false,
     val isRunning: Boolean = false,
     val isStarting: Boolean = false,
@@ -135,6 +136,7 @@ class SessionController(private val appContext: Context) {
         if (!whistleInstalled && prefs.voiceChoice == VoiceChoice.WHISTLE) prefs.voiceChoice = VoiceChoice.ANDROID_ON_DEVICE
         updateState {
             it.copy(
+                appearanceMode = prefs.appearanceMode,
                 onboardingCompleted = prefs.onboardingCompleted,
                 engineMode = prefs.engineMode,
                 apiBackend = prefs.apiBackend,
@@ -254,6 +256,14 @@ class SessionController(private val appContext: Context) {
         if (_state.value.isRunning) {
             if (enabled && Settings.canDrawOverlays(appContext)) overlay.show(_state.value)
             else overlay.hide()
+        }
+    }
+
+    fun updateAppearanceMode(mode: AppearanceMode) {
+        prefs.appearanceMode = mode
+        updateState { it.copy(appearanceMode = mode) }
+        if (_state.value.isRunning) {
+            overlay.update(_state.value)
         }
     }
 
@@ -641,6 +651,7 @@ class SessionController(private val appContext: Context) {
     }
 
     private fun snapshotState(): SessionUiState = SessionUiState(
+        appearanceMode = prefs.appearanceMode,
         onboardingCompleted = prefs.onboardingCompleted,
         engineMode = prefs.engineMode,
         apiBackend = prefs.apiBackend,

@@ -11,12 +11,16 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.core.view.WindowCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.skydroid.app.session.AppearanceMode
 import com.skydroid.app.session.EngineMode
 import com.skydroid.app.ui.MainScreen
 import com.skydroid.app.ui.ModelPickerSheet
@@ -43,8 +47,19 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         setContent {
-            SkydroidTheme {
-                val state by session.state.collectAsStateWithLifecycle()
+            val state by session.state.collectAsStateWithLifecycle()
+            val useDarkBars = when (state.appearanceMode) {
+                AppearanceMode.LIGHT -> false
+                AppearanceMode.DARK -> true
+                AppearanceMode.SYSTEM -> isSystemInDarkTheme()
+            }
+            SideEffect {
+                val controller = WindowCompat.getInsetsController(window, window.decorView)
+                controller.isAppearanceLightStatusBars = !useDarkBars
+                controller.isAppearanceLightNavigationBars = !useDarkBars
+            }
+
+            SkydroidTheme(appearanceMode = state.appearanceMode) {
                 var showingSettings by remember { mutableStateOf(false) }
                 var showingModelPicker by remember { mutableStateOf(false) }
 

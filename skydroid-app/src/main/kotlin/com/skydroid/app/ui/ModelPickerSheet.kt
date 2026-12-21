@@ -14,10 +14,10 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
@@ -49,6 +49,7 @@ fun ModelPickerSheet(
     state: SessionUiState,
     onDismiss: () -> Unit,
 ) {
+    val p = LocalSkydroidPalette.current
     val models by session.catalog.models.collectAsStateWithLifecycle()
     val favorites by session.catalog.favorites.collectAsStateWithLifecycle()
     val loading by session.catalog.loading.collectAsStateWithLifecycle()
@@ -61,56 +62,55 @@ fun ModelPickerSheet(
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
-        containerColor = SkydroidColors.Surface,
+        containerColor = p.surface,
     ) {
         Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("Models", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = SkydroidColors.TextPrimary, modifier = Modifier.weight(1f))
-                TextButton(onClick = onDismiss) { Text("Done") }
+                Text("Models", style = MaterialTheme.typography.titleLarge, color = p.textPrimary, modifier = Modifier.weight(1f))
+                TextButton(onClick = onDismiss) { Text("Done", color = p.accentText, fontWeight = FontWeight.SemiBold) }
             }
 
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .height(48.dp)
                     .clickable {
                         session.switchEngineMode(EngineMode.NEEDLE3_OFFLINE)
                         onDismiss()
-                    }
-                    .padding(vertical = 10.dp),
+                    },
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text("Needle 3", fontWeight = FontWeight.Bold, color = SkydroidColors.Accent, fontSize = 15.sp, modifier = Modifier.weight(1f))
+                Text("Needle 3", fontWeight = FontWeight.SemiBold, color = p.accentText, fontSize = 15.sp, modifier = Modifier.weight(1f))
                 if (state.engineMode == EngineMode.NEEDLE3_OFFLINE) {
-                    Icon(Icons.Default.CheckCircle, contentDescription = null, tint = SkydroidColors.Accent)
+                    Icon(Icons.Default.CheckCircle, contentDescription = null, tint = p.accent)
                 }
             }
 
-            HorizontalDivider()
+            HairlineDivider()
             Spacer(Modifier.height(6.dp))
 
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
-                listOf(OpenRouterRouting.RECOMMENDED, OpenRouterRouting.LATENCY, OpenRouterRouting.PRICE).forEach { rt ->
-                    val selected = routing == rt
-                    TextButton(onClick = { session.catalog.setRouting(rt) }) {
-                        Text(
-                            rt.title,
-                            fontSize = 11.sp,
-                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
-                            color = if (selected) SkydroidColors.Accent else SkydroidColors.TextPrimary,
-                        )
-                    }
-                }
-            }
+            val routes = listOf(OpenRouterRouting.RECOMMENDED, OpenRouterRouting.LATENCY, OpenRouterRouting.PRICE)
+            AppleSegmentedControl(
+                labels = routes.map { it.title },
+                selectedIndex = routes.indexOf(routing).coerceAtLeast(0),
+                accentActiveText = false,
+                onSelect = { idx -> session.catalog.setRouting(routes[idx]) },
+            )
+            Spacer(Modifier.height(10.dp))
 
             OutlinedTextField(
                 value = query,
                 onValueChange = { query = it },
-                placeholder = { Text("Search…") },
+                placeholder = { Text("Search…", color = p.textSecondary) },
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth(),
             )
             if (loading) {
-                LinearProgressIndicator(modifier = Modifier.fillMaxWidth().padding(top = 6.dp))
+                LinearProgressIndicator(
+                    color = p.accent,
+                    trackColor = p.surfaceRaised,
+                    modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
+                )
             }
             Spacer(Modifier.height(8.dp))
 
@@ -128,33 +128,36 @@ fun ModelPickerSheet(
                     val active = state.engineMode != EngineMode.NEEDLE3_OFFLINE &&
                         state.apiBackend == ApiBackend.OPEN_ROUTER_MODEL &&
                         state.openRouterModelId == m.id
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable {
-                                session.updateApiBackend(ApiBackend.OPEN_ROUTER_MODEL, modelId = m.id)
-                                if (state.engineMode == EngineMode.NEEDLE3_OFFLINE) {
-                                    session.switchEngineMode(EngineMode.BYO_API)
+                    Column {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    session.updateApiBackend(ApiBackend.OPEN_ROUTER_MODEL, modelId = m.id)
+                                    if (state.engineMode == EngineMode.NEEDLE3_OFFLINE) {
+                                        session.switchEngineMode(EngineMode.BYO_API)
+                                    }
+                                    onDismiss()
                                 }
-                                onDismiss()
+                                .padding(vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(m.name, color = p.textPrimary, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                                Text("${m.inputPrice} / ${m.outputPrice}", color = p.textSecondary, fontSize = 11.sp)
                             }
-                            .padding(vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(m.name, color = SkydroidColors.TextPrimary, fontSize = 14.sp, fontWeight = FontWeight.Medium)
-                            Text("${m.inputPrice} / ${m.outputPrice}", color = SkydroidColors.Accent, fontSize = 11.sp)
+                            if (active) {
+                                Icon(Icons.Default.CheckCircle, contentDescription = null, tint = p.accent)
+                            }
+                            IconButton(onClick = { session.catalog.toggleFavorite(m.id) }) {
+                                Icon(
+                                    Icons.Default.Star,
+                                    contentDescription = "Pin",
+                                    tint = if (pinned) p.accent else p.separator,
+                                )
+                            }
                         }
-                        if (active) {
-                            Icon(Icons.Default.CheckCircle, contentDescription = null, tint = SkydroidColors.Accent)
-                        }
-                        IconButton(onClick = { session.catalog.toggleFavorite(m.id) }) {
-                            Icon(
-                                Icons.Default.Star,
-                                contentDescription = "Pin",
-                                tint = if (pinned) SkydroidColors.Warning else SkydroidColors.TextPrimary,
-                            )
-                        }
+                        HairlineDivider()
                     }
                 }
             }

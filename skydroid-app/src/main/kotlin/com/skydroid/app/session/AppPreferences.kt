@@ -59,8 +59,22 @@ data class CustomEndpointConfig(
     val coordinates: ModelCoordinates = ModelCoordinates.POINTS,
 )
 
+enum class AppearanceMode(val wire: String, val title: String) {
+    LIGHT("light", "Light"),
+    DARK("dark", "Dark"),
+    SYSTEM("system", "System");
+
+    companion object {
+        fun fromWire(raw: String?): AppearanceMode = entries.firstOrNull { it.wire == raw } ?: LIGHT
+    }
+}
+
 class AppPreferences(context: Context) {
     private val prefs = context.getSharedPreferences("skydroid_prefs", Context.MODE_PRIVATE)
+
+    var appearanceMode: AppearanceMode
+        get() = AppearanceMode.fromWire(prefs.getString("appearance_mode", AppearanceMode.LIGHT.wire))
+        set(v) = prefs.edit().putString("appearance_mode", v.wire).apply()
 
     var onboardingCompleted: Boolean
         get() = prefs.getBoolean("onboarding_completed", false)

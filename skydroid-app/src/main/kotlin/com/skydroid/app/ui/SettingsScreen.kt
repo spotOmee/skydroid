@@ -1,11 +1,13 @@
 package com.skydroid.app.ui
 
-import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -34,9 +36,11 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -53,7 +57,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -63,6 +69,7 @@ import androidx.compose.ui.unit.sp
 import com.skydroid.actionmodels.ModelCoordinates
 import com.skydroid.app.security.KeyProvider
 import com.skydroid.app.session.ApiBackend
+import com.skydroid.app.session.AppearanceMode
 import com.skydroid.app.session.AppPreferences
 import com.skydroid.app.session.CustomEndpointConfig
 import com.skydroid.app.session.EngineMode
@@ -70,10 +77,13 @@ import com.skydroid.app.session.SessionController
 import com.skydroid.app.session.SessionUiState
 import com.skydroid.offline.OfflinePack
 import kotlinx.coroutines.launch
+import kotlin.math.abs
 import kotlin.math.roundToInt
 
 /**
- * Standalone minimal Settings Dashboard (no verbose gray explanatory subtitles).
+ * Standalone minimal Settings Dashboard (Apple HIG monochromatic palette):
+ * - Light Mode (Default): Off-white + Apple Orange
+ * - Dark Mode: True Black + Apple Green
  */
 @Composable
 fun SettingsScreen(
@@ -82,6 +92,7 @@ fun SettingsScreen(
     onBack: () -> Unit,
     onOpenModelPicker: () -> Unit,
 ) {
+    val p = LocalSkydroidPalette.current
     val scope = rememberCoroutineScope()
     var showCountdownWarning by remember { mutableStateOf(false) }
     var editingProvider by remember { mutableStateOf<KeyProvider?>(null) }
@@ -93,7 +104,7 @@ fun SettingsScreen(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(SkydroidColors.Background)
+            .background(p.background)
             .statusBarsPadding()
             .navigationBarsPadding(),
     ) {
@@ -104,9 +115,9 @@ fun SettingsScreen(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             IconButton(onClick = onBack) {
-                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = SkydroidColors.TextPrimary)
+                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = p.textPrimary)
             }
-            Text("Settings", color = SkydroidColors.TextPrimary, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+            Text("Settings", style = MaterialTheme.typography.titleLarge, fontSize = 22.sp, color = p.textPrimary)
         }
 
         Column(
@@ -116,40 +127,59 @@ fun SettingsScreen(
                 .padding(horizontal = 16.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
-            // Engine Mode (left -> right: Your API | Hybrid | Needle 3)
-            SectionCard("Mode") {
-                listOf(EngineMode.BYO_API, EngineMode.HYBRID, EngineMode.NEEDLE3_OFFLINE).forEach { mode ->
+            // Appearance: Light (Off-white + Apple Orange) | Dark (Black + Apple Green) | System
+            SettingsSection("Appearance") {
+                val modes = AppearanceMode.entries
+                val selectedIdx = modes.indexOf(state.appearanceMode).coerceAtLeast(0)
+                AppleSegmentedControl(
+                    labels = modes.map { it.title },
+                    selectedIndex = selectedIdx,
+                    onSelect = { idx -> session.updateAppearanceMode(modes[idx]) },
+                )
+            }
+
+            // Mode
+            SettingsSection("Mode") {
+                val modes = listOf(EngineMode.BYO_API, EngineMode.HYBRID, EngineMode.NEEDLE3_OFFLINE)
+                modes.forEachIndexed { idx, mode ->
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clickable { session.switchEngineMode(mode) }
-                            .padding(vertical = 10.dp),
+                            .height(44.dp)
+                            .clickable { session.switchEngineMode(mode) },
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Text(mode.title, color = SkydroidColors.TextPrimary, fontSize = 15.sp, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
+                        Text(mode.title, color = p.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
                         if (state.engineMode == mode) {
-                            Icon(Icons.Default.CheckCircle, contentDescription = "Active", tint = SkydroidColors.Accent, modifier = Modifier.size(20.dp))
+                            Icon(Icons.Default.CheckCircle, contentDescription = "Active", tint = p.accent, modifier = Modifier.size(20.dp))
                         }
                     }
+                    if (idx < modes.lastIndex) HairlineDivider()
                 }
                 if (state.engineMode == EngineMode.HYBRID) {
+                    HairlineDivider()
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
                         horizontalArrangement = Arrangement.SpaceBetween,
                     ) {
-                        Text("Confidence", color = SkydroidColors.TextPrimary, fontSize = 13.sp)
-                        Text("${(state.hybridThreshold * 100).toInt()}%", color = SkydroidColors.Accent, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                        Text("Confidence", color = p.textPrimary, fontSize = 13.sp)
+                        Text("${(state.hybridThreshold * 100).toInt()}%", color = p.accentText, fontSize = 13.sp, fontWeight = FontWeight.Bold)
                     }
                     Slider(
                         value = state.hybridThreshold,
                         onValueChange = { session.updateHybridThreshold(it) },
                         valueRange = 0.25f..0.90f,
+                        colors = SliderDefaults.colors(
+                            thumbColor = p.accent,
+                            activeTrackColor = p.accent,
+                            inactiveTrackColor = p.surfaceRaised,
+                        ),
                     )
                 }
             }
 
-            // Functional Offline Model Manager: Download -> Use -> Active, Right-to-Left Swipe Deletes
-            SectionCard("Offline Models") {
+            // Offline Models: Download -> Use -> Active, Right-to-Left 1:1 velocity swipe deletes
+            SettingsSection("Offline Models") {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     OfflinePack.entries.forEach { pack ->
                         val installed = when (pack) {
@@ -172,8 +202,8 @@ fun SettingsScreen(
                                 downloadProgress[pack] = 0f
                                 packErrors.remove(pack)
                                 scope.launch {
-                                    val res = session.downloadOfflinePack(pack) { p ->
-                                        downloadProgress[pack] = p
+                                    val res = session.downloadOfflinePack(pack) { prog ->
+                                        downloadProgress[pack] = prog
                                     }
                                     downloadProgress.remove(pack)
                                     if (res.isFailure) {
@@ -191,11 +221,11 @@ fun SettingsScreen(
                 }
             }
 
-            // Floating Bubble with interactive resize drag handle directly underneath
-            SectionCard("Floating Bubble") {
+            // Floating Bubble with live resizable preview & subtle drag handle underneath
+            SettingsSection("Floating Bubble") {
                 Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Text("Floating Bubble", color = SkydroidColors.TextPrimary, fontSize = 15.sp, modifier = Modifier.weight(1f))
-                    Switch(checked = state.overlayEnabled, onCheckedChange = { session.updateOverlayEnabled(it) })
+                    Text("Floating Bubble", color = p.textPrimary, fontSize = 15.sp, modifier = Modifier.weight(1f))
+                    Switch(checked = state.overlayEnabled, onCheckedChange = { session.updateOverlayEnabled(it) }, colors = skydroidSwitchColors())
                 }
                 Spacer(Modifier.height(10.dp))
                 ResizableBubblePreview(
@@ -206,72 +236,79 @@ fun SettingsScreen(
             }
 
             // API Keys
-            SectionCard("API Keys") {
-                KeyProvider.entries.forEach { provider ->
+            SettingsSection("API Keys") {
+                KeyProvider.entries.forEachIndexed { idx, provider ->
                     val saved = session.secretStore.get(provider.secretName) != null
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clickable { editingProvider = provider }
-                            .padding(vertical = 10.dp),
+                            .height(44.dp)
+                            .clickable { editingProvider = provider },
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Text(provider.title, color = SkydroidColors.TextPrimary, fontSize = 15.sp, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
+                        Text(provider.title, color = p.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
                         Text(
                             if (saved) "Saved" else "Add",
-                            color = if (saved) SkydroidColors.Success else SkydroidColors.Accent,
+                            color = if (saved) p.accentText else p.textSecondary,
                             fontSize = 13.sp,
                             fontWeight = FontWeight.SemiBold,
                         )
                     }
+                    HairlineDivider()
                 }
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clickable { showCustomDialog = true }
-                        .padding(vertical = 10.dp),
+                        .height(44.dp)
+                        .clickable { showCustomDialog = true },
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text("Custom Endpoint", color = SkydroidColors.TextPrimary, fontSize = 15.sp, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
+                    Text("Custom Endpoint", color = p.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
                     Text(
                         if (state.customEndpoint.baseUrl.isNotBlank()) "Saved" else "Add",
-                        color = if (state.customEndpoint.baseUrl.isNotBlank()) SkydroidColors.Success else SkydroidColors.Accent,
+                        color = if (state.customEndpoint.baseUrl.isNotBlank()) p.accentText else p.textSecondary,
                         fontSize = 13.sp,
                         fontWeight = FontWeight.SemiBold,
                     )
                 }
+                HairlineDivider()
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clickable { onOpenModelPicker() }
-                        .padding(vertical = 10.dp),
+                        .height(44.dp)
+                        .clickable { onOpenModelPicker() },
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text("Model Catalog", color = SkydroidColors.TextPrimary, fontSize = 15.sp, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
-                    Text("Browse", color = SkydroidColors.Accent, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                    Text("Model Catalog", color = p.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
+                    Text("Browse", color = p.accentText, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                 }
             }
 
             // Safety — preserves 3-second RiskGate countdown guardrail!
-            SectionCard("Safety") {
+            SettingsSection("Safety") {
                 Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Text("Skip action countdowns", color = SkydroidColors.TextPrimary, fontSize = 15.sp, modifier = Modifier.weight(1f))
+                    Text("Skip action countdowns", color = p.textPrimary, fontSize = 15.sp, modifier = Modifier.weight(1f))
                     Switch(
                         checked = state.skipCountdowns,
                         onCheckedChange = { wantSkip ->
                             if (wantSkip) showCountdownWarning = true else session.updateSkipCountdowns(false)
                         },
+                        colors = skydroidSwitchColors(),
                     )
                 }
             }
 
             // Diagnostics
-            SectionCard("Diagnostics") {
-                OutlinedButton(onClick = { showTapsDialog = true }, modifier = Modifier.fillMaxWidth()) {
-                    Text("Recent Taps (${session.log.recentTaps().size})")
+            SettingsSection("Diagnostics") {
+                OutlinedButton(
+                    onClick = { showTapsDialog = true },
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text("Recent Taps (${session.log.recentTaps().size})", color = p.textPrimary)
                 }
             }
-            Spacer(Modifier.height(20.dp))
+            Spacer(Modifier.height(22.dp))
         }
     }
 
@@ -284,10 +321,10 @@ fun SettingsScreen(
                 TextButton(onClick = {
                     session.updateSkipCountdowns(true)
                     showCountdownWarning = false
-                }) { Text("Skip", color = SkydroidColors.Danger) }
+                }) { Text("Skip", color = p.danger, fontWeight = FontWeight.SemiBold) }
             },
             dismissButton = {
-                TextButton(onClick = { showCountdownWarning = false }) { Text("Cancel") }
+                TextButton(onClick = { showCountdownWarning = false }) { Text("Cancel", color = p.textPrimary) }
             },
         )
     }
@@ -315,28 +352,46 @@ fun SettingsScreen(
             title = { Text("Recent Taps") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    if (taps.isEmpty()) Text("Empty")
-                    else taps.forEach { Text(it, fontSize = 12.sp) }
+                    if (taps.isEmpty()) Text("Empty", color = p.textSecondary)
+                    else taps.forEach { Text(it, fontSize = 12.sp, color = p.textPrimary) }
                 }
             },
-            confirmButton = { TextButton(onClick = { showTapsDialog = false }) { Text("Close") } },
+            confirmButton = { TextButton(onClick = { showTapsDialog = false }) { Text("Close", color = p.textPrimary) } },
             dismissButton = {
                 if (taps.isNotEmpty()) {
                     TextButton(onClick = {
                         session.log.clearTaps()
                         showTapsDialog = false
-                    }) { Text("Clear", color = SkydroidColors.Danger) }
+                    }) { Text("Clear", color = p.danger) }
                 }
             },
         )
     }
 }
 
+@Composable
+private fun SettingsSection(title: String, content: @Composable () -> Unit) {
+    val p = LocalSkydroidPalette.current
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text(
+            text = title.uppercase(),
+            style = MaterialTheme.typography.labelSmall,
+            color = p.textSecondary,
+            letterSpacing = 0.6.sp,
+            modifier = Modifier.padding(horizontal = 6.dp),
+        )
+        GroupedCard {
+            content()
+        }
+    }
+}
+
 /**
- * Offline model card supporting:
- * - Download -> Use -> Active states
- * - Right-to-left swipe: delete downloaded model files and reset to Downloadable
- * - Left-to-right swipe: strictly disabled / ignored
+ * Offline model card built with Emil Kowalski's two-phase gesture rules:
+ * - Track phase: direct 1:1 `Animatable.snapTo` tracking (zero lag), rubber-band damping past threshold.
+ * - Right-to-left only: left-to-right drag strictly ignored (`<= 0f`).
+ * - Release phase: velocity OR distance threshold deletes; otherwise spring seeded with release velocity.
+ * - Linked trash icon scales and fades directly from drag progress.
  */
 @Composable
 private fun SwipeableOfflineModelCard(
@@ -349,53 +404,88 @@ private fun SwipeableOfflineModelCard(
     onUse: () -> Unit,
     onDelete: () -> Unit,
 ) {
+    val p = LocalSkydroidPalette.current
     val density = LocalDensity.current
+    val scope = rememberCoroutineScope()
     val deleteThresholdPx = with(density) { -96.dp.toPx() }
-    var rawOffset by remember(pack, installed) { mutableFloatStateOf(0f) }
-    val animatedOffset by animateFloatAsState(targetValue = rawOffset, label = "swipeOffset")
+    val offsetX = remember(pack, installed) { Animatable(0f) }
+    val dragProgress = (offsetX.value / deleteThresholdPx).coerceIn(0f, 1f)
+    val useInteraction = remember { MutableInteractionSource() }
 
     Box(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(14.dp)),
     ) {
-        // Delete backdrop revealed ONLY on right-to-left swipe when installed
-        if (installed && animatedOffset < -4f) {
+        if (installed && offsetX.value < -2f) {
             Box(
                 modifier = Modifier
                     .matchParentSize()
-                    .background(Color(0xFF991B1B))
-                    .padding(end = 18.dp),
+                    .background(p.danger)
+                    .padding(end = 20.dp),
                 contentAlignment = Alignment.CenterEnd,
             ) {
-                Icon(Icons.Default.Delete, contentDescription = "Delete", tint = Color.White)
+                Icon(
+                    imageVector = Icons.Default.Delete,
+                    contentDescription = "Delete",
+                    tint = Color.White,
+                    modifier = Modifier.graphicsLayer {
+                        val s = 0.85f + 0.15f * dragProgress
+                        scaleX = s
+                        scaleY = s
+                        alpha = 0.35f + 0.65f * dragProgress
+                    },
+                )
             }
         }
 
         Surface(
             shape = RoundedCornerShape(14.dp),
-            color = SkydroidColors.SurfaceRaised,
+            color = p.surfaceRaised,
             modifier = Modifier
                 .fillMaxWidth()
-                .offset { IntOffset(animatedOffset.roundToInt(), 0) }
+                .offset { IntOffset(offsetX.value.roundToInt(), 0) }
                 .pointerInput(installed, progress) {
                     if (!installed || progress != null) return@pointerInput
+                    val velocityTracker = VelocityTracker()
                     detectHorizontalDragGestures(
+                        onDragStart = { velocityTracker.resetTracking() },
                         onDragEnd = {
-                            if (rawOffset <= deleteThresholdPx) {
-                                onDelete()
+                            val vx = velocityTracker.calculateVelocity().x
+                            val shouldDelete = offsetX.value <= deleteThresholdPx || (offsetX.value < -24f && vx <= -650f)
+                            scope.launch {
+                                if (shouldDelete) {
+                                    onDelete()
+                                    offsetX.snapTo(0f)
+                                } else {
+                                    offsetX.animateTo(
+                                        targetValue = 0f,
+                                        animationSpec = spring(dampingRatio = 0.8f, stiffness = 420f),
+                                        initialVelocity = vx,
+                                    )
+                                }
                             }
-                            rawOffset = 0f
                         },
-                        onDragCancel = { rawOffset = 0f },
+                        onDragCancel = {
+                            scope.launch {
+                                offsetX.animateTo(0f, spring(dampingRatio = 0.8f, stiffness = 420f))
+                            }
+                        },
                         onHorizontalDrag = { change, dragAmount ->
-                            val next = rawOffset + dragAmount
-                            // Right-to-left only; left-to-right strictly ignored (clamped <= 0f).
-                            if (next <= 0f) {
+                            velocityTracker.addPosition(change.uptimeMillis, change.position)
+                            val candidate = offsetX.value + dragAmount
+                            if (candidate <= 0f) {
                                 change.consume()
-                                rawOffset = next.coerceAtLeast(deleteThresholdPx * 1.4f)
-                            } else {
-                                rawOffset = 0f
+                                // Progressive rubber-band damping beyond the delete threshold.
+                                val over = candidate - deleteThresholdPx
+                                val damped = if (over < 0f) {
+                                    deleteThresholdPx + (over * 0.32f)
+                                } else {
+                                    candidate
+                                }
+                                scope.launch { offsetX.snapTo(damped) }
+                            } else if (offsetX.value != 0f) {
+                                scope.launch { offsetX.snapTo(0f) }
                             }
                         },
                     )
@@ -407,67 +497,71 @@ private fun SwipeableOfflineModelCard(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
-                        Text(pack.title, color = SkydroidColors.TextPrimary, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
+                        Text(pack.title, color = p.textPrimary, fontWeight = FontWeight.SemiBold, fontSize = 15.sp, letterSpacing = (-0.2).sp)
                         Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Text(pack.roleLabel, color = SkydroidColors.Accent, fontSize = 11.sp, fontWeight = FontWeight.Medium)
-                            Text("·", color = SkydroidColors.TextPrimary, fontSize = 11.sp)
-                            Text(pack.approxSizeLabel, color = SkydroidColors.TextPrimary, fontSize = 11.sp)
+                            Text(pack.roleLabel, color = p.textSecondary, fontSize = 11.sp, fontWeight = FontWeight.Medium)
+                            Text("·", color = p.textSecondary, fontSize = 11.sp)
+                            Text(pack.approxSizeLabel, color = p.textSecondary, fontSize = 11.sp)
                         }
                     }
 
                     when {
                         progress != null -> {
-                            Text("${(progress * 100).toInt()}%", color = SkydroidColors.Accent, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                            Text("${(progress * 100).toInt()}%", color = p.accentText, fontSize = 12.sp, fontWeight = FontWeight.Bold)
                         }
                         active -> {
-                            Surface(shape = RoundedCornerShape(10.dp), color = Color(0x264ADE80)) {
+                            Surface(shape = RoundedCornerShape(10.dp), color = p.accentSoft) {
                                 Row(
                                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(4.dp),
                                 ) {
-                                    Icon(Icons.Default.CheckCircle, contentDescription = null, tint = SkydroidColors.Success, modifier = Modifier.size(14.dp))
-                                    Text("Active", color = SkydroidColors.Success, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                    Icon(Icons.Default.CheckCircle, contentDescription = null, tint = p.accent, modifier = Modifier.size(14.dp))
+                                    Text("Active", color = p.accentText, fontSize = 12.sp, fontWeight = FontWeight.Bold)
                                 }
                             }
                         }
                         installed -> {
                             Button(
                                 onClick = onUse,
+                                interactionSource = useInteraction,
                                 shape = RoundedCornerShape(10.dp),
-                                colors = ButtonDefaults.buttonColors(containerColor = SkydroidColors.Accent, contentColor = Color(0xFF04131E)),
+                                colors = ButtonDefaults.buttonColors(containerColor = p.accent, contentColor = p.onAccent),
+                                modifier = Modifier.pressScale(useInteraction, 0.95f),
                             ) {
                                 Text("Use", fontSize = 12.sp, fontWeight = FontWeight.Bold)
                             }
                         }
                         else -> {
                             OutlinedButton(onClick = onDownload, shape = RoundedCornerShape(10.dp)) {
-                                Text("Download", color = SkydroidColors.Accent, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                                Text("Download", color = p.textPrimary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                             }
                         }
                     }
                 }
                 if (progress != null) {
-                    LinearProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth().padding(top = 8.dp))
+                    LinearProgressIndicator(
+                        progress = { progress },
+                        color = p.accent,
+                        trackColor = p.separator,
+                        modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+                    )
                 }
                 if (!error.isNullOrBlank()) {
-                    Text(error, color = SkydroidColors.Danger, fontSize = 11.sp, modifier = Modifier.padding(top = 4.dp))
+                    Text(error, color = p.danger, fontSize = 11.sp, modifier = Modifier.padding(top = 4.dp))
                 }
             }
         }
     }
 }
 
-/**
- * Interactive preview of the **Floating Bubble** with a subtle drag handle underneath.
- * Dragging the handle up/down smoothly resizes the bubble and persists `bubbleScale`.
- */
 @Composable
 private fun ResizableBubblePreview(
     scale: Float,
     modeLabel: String,
     onScaleChange: (Float) -> Unit,
 ) {
+    val p = LocalSkydroidPalette.current
     val density = LocalDensity.current
     var liveScale by remember(scale) { mutableFloatStateOf(scale) }
 
@@ -475,17 +569,17 @@ private fun ResizableBubblePreview(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(14.dp))
-            .background(SkydroidColors.Background)
+            .background(p.background)
             .padding(vertical = 16.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        // Bubble preview matching OverlayPillController proportions
         Surface(
             shape = RoundedCornerShape((24f * liveScale).dp),
-            color = Color(0xE80D1320),
+            color = p.bubbleFill,
+            shadowElevation = if (p.isDark) 0.dp else 4.dp,
             modifier = Modifier.border(
-                width = (1.2f * liveScale).dp,
-                color = SkydroidColors.Accent,
+                width = (1f * liveScale).dp,
+                color = p.accent,
                 shape = RoundedCornerShape((24f * liveScale).dp),
             ),
         ) {
@@ -494,27 +588,29 @@ private fun ResizableBubblePreview(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy((8f * liveScale).dp),
             ) {
-                Text("Listening", color = Color.White, fontSize = (13f * liveScale).sp)
-                Surface(shape = RoundedCornerShape((12f * liveScale).dp), color = SkydroidColors.AccentSoft) {
+                Text("Listening", color = p.bubbleText, fontSize = (13f * liveScale).sp, fontWeight = FontWeight.Medium)
+                Surface(shape = RoundedCornerShape((12f * liveScale).dp), color = p.accentSoft) {
                     Text(
                         text = modeLabel,
-                        color = SkydroidColors.Accent,
+                        color = p.accentText,
                         fontSize = (11f * liveScale).sp,
+                        fontWeight = FontWeight.SemiBold,
                         modifier = Modifier.padding(horizontal = (8f * liveScale).dp, vertical = (3f * liveScale).dp),
                     )
                 }
-                Surface(shape = RoundedCornerShape((12f * liveScale).dp), color = Color(0xFFB91C1C)) {
+                Surface(shape = RoundedCornerShape((12f * liveScale).dp), color = p.danger) {
                     Text(
                         text = "Stop",
                         color = Color.White,
                         fontSize = (11f * liveScale).sp,
+                        fontWeight = FontWeight.SemiBold,
                         modifier = Modifier.padding(horizontal = (10f * liveScale).dp, vertical = (3f * liveScale).dp),
                     )
                 }
             }
         }
 
-        // Subtle interactive resize drag handle directly underneath the bubble
+        // Subtle interactive resize drag handle directly underneath (generous touch target).
         Box(
             modifier = Modifier
                 .padding(top = 4.dp)
@@ -531,7 +627,7 @@ private fun ResizableBubblePreview(
                         },
                     )
                 }
-                .padding(horizontal = 40.dp, vertical = 12.dp),
+                .padding(horizontal = 44.dp, vertical = 12.dp),
             contentAlignment = Alignment.Center,
         ) {
             Box(
@@ -539,29 +635,15 @@ private fun ResizableBubblePreview(
                     .width(42.dp)
                     .height(4.dp)
                     .clip(CircleShape)
-                    .background(Color(0x99CBD5E1)),
+                    .background(p.handleBar),
             )
         }
     }
 }
 
 @Composable
-private fun SectionCard(title: String, content: @Composable () -> Unit) {
-    Surface(
-        shape = RoundedCornerShape(16.dp),
-        color = SkydroidColors.Surface,
-        modifier = Modifier.fillMaxWidth(),
-    ) {
-        Column(modifier = Modifier.padding(14.dp)) {
-            Text(title, color = SkydroidColors.Accent, fontSize = 12.sp, fontWeight = FontWeight.Bold)
-            Spacer(Modifier.height(6.dp))
-            content()
-        }
-    }
-}
-
-@Composable
 private fun KeyEditorDialog(provider: KeyProvider, session: SessionController, onDismiss: () -> Unit) {
+    val p = LocalSkydroidPalette.current
     val scope = rememberCoroutineScope()
     val hasSaved = session.secretStore.get(provider.secretName) != null
     var draft by remember { mutableStateOf("") }
@@ -592,21 +674,22 @@ private fun KeyEditorDialog(provider: KeyProvider, session: SessionController, o
                                 testing = false
                             }
                         },
-                    ) { Text(if (testing) "Testing…" else "Test") }
+                    ) { Text(if (testing) "Testing…" else "Test", color = p.textPrimary) }
                     if (hasSaved) {
                         TextButton(onClick = {
                             session.secretStore.remove(provider.secretName)
                             session.notifySecretsChanged()
                             onDismiss()
-                        }) { Text("Remove", color = SkydroidColors.Danger) }
+                        }) { Text("Remove", color = p.danger) }
                     }
                 }
-                feedback?.let { Text(it, fontSize = 12.sp, color = SkydroidColors.Accent) }
+                feedback?.let { Text(it, fontSize = 12.sp, color = p.accentText) }
             }
         },
         confirmButton = {
             Button(
                 enabled = KeyProvider.cleaned(draft) != null,
+                colors = ButtonDefaults.buttonColors(containerColor = p.accent, contentColor = p.onAccent),
                 onClick = {
                     val cleaned = KeyProvider.cleaned(draft) ?: return@Button
                     session.secretStore.set(provider.secretName, cleaned)
@@ -615,7 +698,7 @@ private fun KeyEditorDialog(provider: KeyProvider, session: SessionController, o
                 },
             ) { Text("Save") }
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel", color = p.textPrimary) } },
     )
 }
 
@@ -625,6 +708,7 @@ private fun CustomEndpointDialog(
     onSave: (CustomEndpointConfig, String?) -> Unit,
     onDismiss: () -> Unit,
 ) {
+    val p = LocalSkydroidPalette.current
     var label by remember { mutableStateOf(initial.label) }
     var baseUrl by remember { mutableStateOf(initial.baseUrl) }
     var model by remember { mutableStateOf(initial.model) }
@@ -642,18 +726,19 @@ private fun CustomEndpointDialog(
                 OutlinedTextField(value = model, onValueChange = { model = it }, label = { Text("Model ID") }, singleLine = true)
                 OutlinedTextField(value = apiKey, onValueChange = { apiKey = it }, label = { Text("API Key") }, visualTransformation = PasswordVisualTransformation(), singleLine = true)
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("Screenshot", modifier = Modifier.weight(1f), fontSize = 13.sp)
-                    Switch(checked = sendScreenshot, onCheckedChange = { sendScreenshot = it })
+                    Text("Screenshot", modifier = Modifier.weight(1f), fontSize = 13.sp, color = p.textPrimary)
+                    Switch(checked = sendScreenshot, onCheckedChange = { sendScreenshot = it }, colors = skydroidSwitchColors())
                 }
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("0–1000 coords", modifier = Modifier.weight(1f), fontSize = 13.sp)
-                    Switch(checked = norm1000, onCheckedChange = { norm1000 = it })
+                    Text("0–1000 coords", modifier = Modifier.weight(1f), fontSize = 13.sp, color = p.textPrimary)
+                    Switch(checked = norm1000, onCheckedChange = { norm1000 = it }, colors = skydroidSwitchColors())
                 }
             }
         },
         confirmButton = {
             Button(
                 enabled = baseUrl.isNotBlank() && model.isNotBlank(),
+                colors = ButtonDefaults.buttonColors(containerColor = p.accent, contentColor = p.onAccent),
                 onClick = {
                     onSave(
                         CustomEndpointConfig(
@@ -668,6 +753,6 @@ private fun CustomEndpointDialog(
                 },
             ) { Text("Save") }
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel", color = p.textPrimary) } },
     )
 }
